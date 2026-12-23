@@ -1,0 +1,66 @@
+<launch>
+  <arg name="mode" default="mapping"/>
+  <arg name="map" default=""/>
+  <node pkg="omni_chassis" type="chassis_node.py" name="chassis" required="true" output="screen">
+    <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
+  </node>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="laser_tf"
+    args="$(optenv LASER_POSE 0 0 0.20 0 0 0) base_link laser_link"/>
+  <node pkg="lslidar_driver" type="lslidar_driver_node" name="lslidar_driver_node" output="screen" required="true">
+    <param name="serial_port" value="$(optenv LASER_PORT /dev/ttyACM0)"/>
+    <rosparam>
+      lidar_name: N10
+      interface_selection: serial
+      frame_id: laser_link
+      scan_topic: scan
+      angle_disable_min: 0.0
+      angle_disable_max: 0.0
+      min_range: 0.12
+      max_range: 10.0
+      pubScan: true
+      pubPointCloud2: false
+      use_gps_ts: false
+      compensation: false
+      high_reflection: false
+    </rosparam>
+  </node>
+  <node if="$(eval arg('mode') == 'mapping')" pkg="gmapping" type="slam_gmapping" name="slam_gmapping">
+    <rosparam>
+      base_frame: base_link
+      odom_frame: odom
+      map_frame: map
+      maxRange: 10.0
+      maxUrange: 8.0
+      linearUpdate: 0.12
+      angularUpdate: 0.12
+      temporalUpdate: 1.0
+      map_update_interval: 2.0
+      xmin: -10.0
+      ymin: -10.0
+      xmax: 10.0
+      ymax: 10.0
+      delta: 0.05
+      particles: 30
+    </rosparam>
+  </node>
+  <group if="$(eval arg('mode') in ['nav','amcl'])">
+    <node pkg="map_server" type="map_server" name="map_server" args="$(arg map)" required="true"/>
+    <node pkg="amcl" type="amcl" name="amcl">
+      <rosparam>
+        base_frame_id: base_link
+        global_frame_id: map
+        odom_frame_id: odom
+        odom_model_type: omni
+        laser_model_type: likelihood_field
+        min_particles: 150
+        max_particles: 1200
+        update_min_d: 0.08
+        update_min_a: 0.10
+        transform_tolerance: 0.5
+      </rosparam>
+    </node>
+  </group>
+  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen">
+    <rosparam file="$(find omni_chassis)/config/nav.yaml"/>
+  </node>
+</launch>

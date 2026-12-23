@@ -1,0 +1,149 @@
+#include "main.h"
+#include "config.h"
+#include "mpu6050.h"
+#include <math.h>
+
+extern I2C_HandleTypeDef hi2c1;
+static uint16_t address;
+static volatile unsigned state;
+static volatile uint32_t stamp;
+static volatile float rate;
+static uint32_t begin,last;
+static unsigned samples,errors;
+static float bias,mean,m2;
+static unsigned reason,attempt;
+static float cal_std;
+unsigned MPU6050_Attempt(void){return attempt;}
+float MPU6050_CalStd(void){return cal_std;}
+unsigned MPU6050_Samples(void){return samples;}
+// 在主循环读取当前诊断信息。
+unsigned MPU6050_Diag(unsigned status){
+ return status==IMU_ERROR && !reason ? 6U : reason;
+}
+
+static int read_reg(uint8_t reg,uint8_t *buf,uint16_t n){
+ return HAL_I2C_Mem_Read(&hi2c1,address,reg,I2C_MEMADD_SIZE_8BIT,buf,n,4)==HAL_OK;
+}
+static int write_reg(uint8_t reg,uint8_t val){
+ return HAL_I2C_Mem_Write(&hi2c1,address,reg,I2C_MEMADD_SIZE_8BIT,&val,1,4)==HAL_OK;
+}
+// 记录两个地址最近一次探测结果。FF 表示没有成功读出 ID。
+static unsigned probes,probing;
+static uint32_t probe_time;
+static uint8_t ids[2];
+static unsigned bus_err[2];
+unsigned MPU6050_ProbeCount(void){return probes;}
+unsigned MPU6050_Id(unsigned i){return ids[i];}
+unsigned MPU6050_BusError(unsigned i){return bus_err[i];}
+void MPU6050_Init(void){
+ probes=attempt=samples=reason=0;
+ ids[0]=ids[1]=0xff;
+ probing=USE_MPU6050;
+ probe_time=HAL_GetTick();
+ // 探测期间保持校准状态，避免电机干扰。
+ state=probing ? IMU_CAL : IMU_OFF;
+}
+static void probe(void){
+ uint8_t id=0;
+ reason=attempt=samples=0;
+ cal_std=0;
+ probes++;
+ ids[0]=ids[1]=0xff;
+ bus_err[0]=bus_err[1]=0;
+ // HAL使用左移一位的地址。AD0只影响总线地址，不改变WHO_AM_I。
+ for(unsigned a=0x68;a<=0x69;a++){
+  address=(uint16_t)(a<<1);
+  HAL_StatusTypeDef rc=HAL_I2C_Mem_Read(&hi2c1,address,0x75,I2C_MEMADD_SIZE_8BIT,&id,1,4);
+  if(rc!=HAL_OK){
+   bus_err[a-0x68]=((unsigned)rc<<16)|HAL_I2C_GetError(&hi2c1);
+   continue;
+  }
+  ids[a-0x68]=id;
+  if(id!=0x68) continue;
+  probing=0;
+  // 唤醒、启用全部轴、42Hz低通、2000度/秒、200Hz采样
+  if(!write_reg(0x6B,1) || !write_reg(0x6C,0) || !write_reg(0x1A,3) ||
+     !write_reg(0x1B,0x18) || !write_reg(0x19,4)){
+   reason=1; state=IMU_ERROR;
+   return;
+  }
+  attempt=1;
+  samples=errors=0;
+  mean=m2=0;
+  begin=last=HAL_GetTick();
+  state=IMU_CAL;
+  return;
+ }
+ reason=7;
+ if(probes>=6U){probing=0;state=IMU_ERROR;}
+}
+
+// 主循环分时读取，控制中断只读缓存。故障后不在运动中重新校准。
+void MPU6050_Task(void){
+ uint32_t now=HAL_GetTick();
+ uint8_t b[2];
+ if(probing){
+  if(now-probe_time>=200U){
+   probe_time=now;
+   if(probes && __HAL_I2C_GET_FLAG(&hi2c1,I2C_FLAG_BUSY)){
+    __HAL_I2C_ENABLE(&hi2c1);
+    SET_BIT(hi2c1.Instance->CR1,I2C_CR1_SWRST);
+    CLEAR_BIT(hi2c1.Instance->CR1,I2C_CR1_SWRST);
+    if(HAL_I2C_Init(&hi2c1)!=HAL_OK){reason=1;probing=0;state=IMU_ERROR;return;}
+   }
+   probe();
+  }
+  return;
+ }
+ if(state!=IMU_CAL && state!=IMU_OK) return;
+ if(state==IMU_CAL){
+  uint32_t wait=attempt==1U ? IMU_SETTLE_MS : 100U;
+  if(now-begin<wait) return;
+  if(now-begin>wait+1600U){reason=2;state=IMU_ERROR;return;}
+ }
+ if(now-last<5U) return;
+ last=now;
+ if(!read_reg(0x47,b,2)){
+  if(++errors>=3){reason=3;state=IMU_ERROR;}
+  return;
+ }
+ errors=0;
+ float z=(int16_t)(((uint16_t)b[0]<<8)|b[1])/16.4f;
+ if(state==IMU_CAL){
+  // 收集约1秒静止数据，振动明显则不采用该零偏。
+  float diff=z-mean;
+  mean+=diff/(float)(++samples);
+  m2+=diff*(z-mean);
+  if(samples<200U) return;
+  // 保留最近一次完整窗口的标准差；失败窗口不参与下一次零偏计算。
+  cal_std=sqrtf(fmaxf(0.f,m2/(samples-1U)));
+  if(cal_std>IMU_MAX_STD_DPS){
+   if(attempt<IMU_CAL_TRIES){
+    attempt++;
+    samples=0;
+    mean=m2=0;
+    begin=now;
+    return;
+   }
+   reason=4;state=IMU_ERROR;return;
+  }
+  if(fabsf(mean)>20.f){reason=5;state=IMU_ERROR;return;}
+  bias=mean;
+ }
+ float corrected=(z-bias)*GYRO_Z_SIGN;
+ if(fabsf(corrected)<GYRO_DEAD_DPS) corrected=0;
+ __disable_irq();
+ rate=corrected*0.01745329252f;
+ stamp=HAL_GetTick();
+ state=IMU_OK;
+ __enable_irq();
+}
+
+unsigned MPU6050_ReadZ(uint32_t now,float *wz){
+ *wz=0;
+ if(state==IMU_OK){
+  if(now-stamp>30U) return IMU_ERROR;
+  *wz=rate;
+ }
+ return state;
+}
