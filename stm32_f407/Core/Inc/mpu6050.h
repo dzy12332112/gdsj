@@ -9,6 +9,11 @@ float MPU6050_CalStd(void);
 void MPU6050_Init(void);
 void MPU6050_Task(void);
 unsigned MPU6050_ReadZ(uint32_t now,float *wz);
+#if defined(IMU_FREERTOS)
+uint32_t MPU6050_GoodSamples(void);
+uint32_t MPU6050_AgeMs(void);
+uint32_t MPU6050_MaxGapMs(void);
+#endif
 
 unsigned MPU6050_ProbeCount(void);
 unsigned MPU6050_Id(unsigned i);

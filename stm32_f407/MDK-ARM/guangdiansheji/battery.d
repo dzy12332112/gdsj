@@ -1,5 +1,6 @@
 guangdiansheji\battery.o: ../Core/Src/battery.c
 guangdiansheji\battery.o: ../Core/Inc/battery.h
+guangdiansheji\battery.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 guangdiansheji\battery.o: ../Core/Inc/main.h
 guangdiansheji\battery.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h
 guangdiansheji\battery.o: ../Core/Inc/stm32f4xx_hal_conf.h
@@ -8,7 +9,6 @@ guangdiansheji\battery.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_def.
 guangdiansheji\battery.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f4xx.h
 guangdiansheji\battery.o: ../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f407xx.h
 guangdiansheji\battery.o: ../Drivers/CMSIS/Include/core_cm4.h
-guangdiansheji\battery.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 guangdiansheji\battery.o: ../Drivers/CMSIS/Include/cmsis_version.h
 guangdiansheji\battery.o: ../Drivers/CMSIS/Include/cmsis_compiler.h
 guangdiansheji\battery.o: ../Drivers/CMSIS/Include/cmsis_armcc.h

@@ -1,6 +1,9 @@
 #include "main.h"
 #include "config.h"
 #include "mpu6050.h"
+#if defined(IMU_FREERTOS)
+#include "imu_rtos.h"
+#endif
 #include <math.h>
 
 extern I2C_HandleTypeDef hi2c1;
@@ -8,34 +11,58 @@ static uint16_t address;
 static volatile unsigned state;
 static volatile uint32_t stamp;
 static volatile float rate;
-static uint32_t begin,last;
-static unsigned samples,errors;
+static uint32_t begin;
+#if defined(IMU_FREERTOS)
+static volatile uint32_t good_samples,max_gap;
+uint32_t MPU6050_AgeMs(void){
+ uint32_t when=stamp;
+ return state==IMU_OK ? HAL_GetTick()-when : UINT32_MAX;
+}
+uint32_t MPU6050_GoodSamples(void){return good_samples;}
+uint32_t MPU6050_MaxGapMs(void){return max_gap;}
+#else
+static uint32_t last;
+#endif
+static volatile unsigned samples;
+static unsigned errors;
 static float bias,mean,m2;
-static unsigned reason,attempt;
-static float cal_std;
+static volatile unsigned reason,attempt;
+static volatile float cal_std;
 unsigned MPU6050_Attempt(void){return attempt;}
 float MPU6050_CalStd(void){return cal_std;}
 unsigned MPU6050_Samples(void){return samples;}
-// 在主循环读取当前诊断信息。
+// 串口读取最近一次采样诊断信息。
 unsigned MPU6050_Diag(unsigned status){
  return status==IMU_ERROR && !reason ? 6U : reason;
 }
 
-static int read_reg(uint8_t reg,uint8_t *buf,uint16_t n){
- return HAL_I2C_Mem_Read(&hi2c1,address,reg,I2C_MEMADD_SIZE_8BIT,buf,n,4)==HAL_OK;
+static HAL_StatusTypeDef read_reg(uint8_t reg,uint8_t *buf,uint16_t n){
+#if defined(IMU_FREERTOS)
+ return ImuRTOS_Transfer(address,reg,buf,n,0);
+#else
+ return HAL_I2C_Mem_Read(&hi2c1,address,reg,I2C_MEMADD_SIZE_8BIT,buf,n,4);
+#endif
 }
 static int write_reg(uint8_t reg,uint8_t val){
+#if defined(IMU_FREERTOS)
+ return ImuRTOS_Transfer(address,reg,&val,1,1)==HAL_OK;
+#else
  return HAL_I2C_Mem_Write(&hi2c1,address,reg,I2C_MEMADD_SIZE_8BIT,&val,1,4)==HAL_OK;
+#endif
 }
 // 记录两个地址最近一次探测结果。FF 表示没有成功读出 ID。
-static unsigned probes,probing;
+static volatile unsigned probes;
+static unsigned probing;
 static uint32_t probe_time;
-static uint8_t ids[2];
-static unsigned bus_err[2];
+static volatile uint8_t ids[2];
+static volatile unsigned bus_err[2];
 unsigned MPU6050_ProbeCount(void){return probes;}
 unsigned MPU6050_Id(unsigned i){return ids[i];}
 unsigned MPU6050_BusError(unsigned i){return bus_err[i];}
 void MPU6050_Init(void){
+#if defined(IMU_FREERTOS)
+ good_samples=max_gap=0;
+#endif
  probes=attempt=samples=reason=0;
  ids[0]=ids[1]=0xff;
  probing=USE_MPU6050;
@@ -53,7 +80,7 @@ static void probe(void){
  // HAL使用左移一位的地址。AD0只影响总线地址，不改变WHO_AM_I。
  for(unsigned a=0x68;a<=0x69;a++){
   address=(uint16_t)(a<<1);
-  HAL_StatusTypeDef rc=HAL_I2C_Mem_Read(&hi2c1,address,0x75,I2C_MEMADD_SIZE_8BIT,&id,1,4);
+  HAL_StatusTypeDef rc=read_reg(0x75,&id,1);
   if(rc!=HAL_OK){
    bus_err[a-0x68]=((unsigned)rc<<16)|HAL_I2C_GetError(&hi2c1);
    continue;
@@ -70,7 +97,10 @@ static void probe(void){
   attempt=1;
   samples=errors=0;
   mean=m2=0;
-  begin=last=HAL_GetTick();
+  begin=HAL_GetTick();
+#if !defined(IMU_FREERTOS)
+  last=begin;
+#endif
   state=IMU_CAL;
   return;
  }
@@ -78,7 +108,7 @@ static void probe(void){
  if(probes>=6U){probing=0;state=IMU_ERROR;}
 }
 
-// 主循环分时读取，控制中断只读缓存。故障后不在运动中重新校准。
+// 采样由独立任务或主循环调度，控制中断只读缓存。运动中不重新校准。
 void MPU6050_Task(void){
  uint32_t now=HAL_GetTick();
  uint8_t b[2];
@@ -101,9 +131,11 @@ void MPU6050_Task(void){
   if(now-begin<wait) return;
   if(now-begin>wait+1600U){reason=2;state=IMU_ERROR;return;}
  }
+#if !defined(IMU_FREERTOS)
  if(now-last<5U) return;
  last=now;
- if(!read_reg(0x47,b,2)){
+#endif
+ if(read_reg(0x47,b,2)!=HAL_OK){
   if(++errors>=3){reason=3;state=IMU_ERROR;}
   return;
  }
@@ -134,7 +166,12 @@ void MPU6050_Task(void){
  if(fabsf(corrected)<GYRO_DEAD_DPS) corrected=0;
  __disable_irq();
  rate=corrected*0.01745329252f;
- stamp=HAL_GetTick();
+ uint32_t published=HAL_GetTick();
+#if defined(IMU_FREERTOS)
+ if(good_samples && published-stamp>max_gap) max_gap=published-stamp;
+ ++good_samples;
+#endif
+ stamp=published;
  state=IMU_OK;
  __enable_irq();
 }

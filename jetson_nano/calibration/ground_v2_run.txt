@@ -1,0 +1,6 @@
+short_1798083019699.jsonl
+start F
+{"key": "F", "metres": 0.4941281524912638, "side": 0.0007805132528158111, "yaw_deg": 2.0001113838115656, "drive_deg": 1.5642337411657925, "peak_mps": 0.2383881288990708, "coast": 0.01475657080370768, "settle_ms": 350, "gaps": 1, "encoder_intervals": 3, "world": [0.4941281524912638, 0.0007805132528158111, 0.03490852905413183], "review": false}
+stop verified
+start B
+stop verified

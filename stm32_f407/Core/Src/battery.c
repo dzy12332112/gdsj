@@ -10,7 +10,9 @@ static uint8_t frame[8][128];
 static uint16_t addr;
 static uint32_t filtered;
 static uint8_t valid;
-static int pin_mv=-1;
+static volatile uint32_t oled_busy;
+uint32_t Battery_OledBusy(void){return oled_busy;}
+static volatile int pin_mv=-1;
 int Battery_PinMillivolts(void){return pin_mv;}
 
 // 5x7 字符按列存放，电压和百分比放大显示。
@@ -63,22 +65,33 @@ static void draw(void){
  label(30,49,buf,2);
 }
 
+// HAL waits up to 25 ms for BUSY before the caller's timeout applies.
+// The OLED is optional. Never block velocity/IMU servicing on a busy bus.
+static int oled_available(void){
+ if(!__HAL_I2C_GET_FLAG(&hi2c3,I2C_FLAG_BUSY)) return 1;
+ oled_busy++;
+ return 0;
+}
 static int send_bytes(uint8_t control,uint8_t *p,unsigned n){
+ if(!oled_available()) return 0;
  return HAL_I2C_Mem_Write(&hi2c3,addr,control,I2C_MEMADD_SIZE_8BIT,p,n,5)==HAL_OK;
 }
 
 void Battery_Task(void){
  static uint32_t sample,refresh,retry=150U;
+ static uint8_t probe=0x3c;
+ static uint8_t page_ready;
+ static uint32_t last_transfer;
  static unsigned pos=1024;
  static uint8_t init[]={0xae,0xd5,0x80,0xa8,63,0xd3,0,0x40,0x8d,0x14,
   0x20,2,0xa1,0xc8,0xda,0x12,0x81,0x7f,0xd9,0xf1,0xdb,0x40,0xa4,0xa6,0xaf};
  uint32_t now=HAL_GetTick();
  if(now-sample>=20U){
   sample=now;
-  pin_mv=-1;
+  int reading=-1;
   if(HAL_ADC_Start(&hadc1)==HAL_OK && HAL_ADC_PollForConversion(&hadc1,1)==HAL_OK){
    uint32_t raw=HAL_ADC_GetValue(&hadc1);
-   pin_mv=(int)((raw*BAT_VREF_MV+2047U)/4095U);
+   reading=(int)((raw*BAT_VREF_MV+2047U)/4095U);
    if(raw>0 && raw<4095){
     // 16倍定点滤波，减小电机噪声引起的跳动。
     filtered=valid?filtered-(filtered+8U)/16U+raw:raw*16U;
@@ -86,14 +99,25 @@ void Battery_Task(void){
    }else valid=0;
   }else valid=0;
   HAL_ADC_Stop(&hadc1);
+  pin_mv=reading;
  }
+ // Leave time for the STOP condition to clear before testing BUSY again.
+ if(now==last_transfer) return;
  if(!addr){
   if((int32_t)(now-retry)<0) return;
   retry=now+2000U;
-  if(HAL_I2C_IsDeviceReady(&hi2c3,0x3c<<1,1,3)==HAL_OK) addr=0x3c<<1;
-  else if(HAL_I2C_IsDeviceReady(&hi2c3,0x3d<<1,1,3)==HAL_OK) addr=0x3d<<1;
-  else return;
+  if(!oled_available()) return;
+  // At most one probe per pass. Service serial and IMU between attempts.
+  if(HAL_I2C_IsDeviceReady(&hi2c3,probe<<1,1,3)!=HAL_OK){
+   if(probe==0x3c){probe=0x3d;retry=now+10U;}
+   else probe=0x3c;
+   return;
+  }
+  addr=probe<<1;
+  probe=0x3c;
   if(!send_bytes(0,init,sizeof init)){addr=0;return;}
+  last_transfer=HAL_GetTick();
+  page_ready=0;
   pos=1024;
   refresh=now-500U;
   return;
@@ -106,11 +130,13 @@ void Battery_Task(void){
  }
  // 每轮只发16字节，屏幕断开时延迟重试。
  uint8_t page[]={0xb0U+pos/128,0,0x10};
- if((pos%128==0 && !send_bytes(0,page,3)) ||
-    !send_bytes(0x40,&frame[pos/128][pos%128],16)){
+ int select_page=(pos%128==0 && !page_ready);
+ if(!(select_page ? send_bytes(0,page,3) : send_bytes(0x40,&frame[pos/128][pos%128],16))){
   addr=0;
   retry=now+2000U;
   return;
  }
- pos+=16;
+ last_transfer=HAL_GetTick();
+ page_ready=select_page;
+ if(!select_page) pos+=16;
 }

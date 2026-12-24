@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#if defined(IMU_FREERTOS)
+typedef int HAL_StatusTypeDef;
+#endif
 typedef struct { unsigned RxState,gState,ErrorCode; } UART_HandleTypeDef;
 typedef struct { uint32_t ARR,CCER,CCR[4]; } TIM_HandleTypeDef;
 typedef struct { uint32_t IDR; } GPIO_TypeDef;

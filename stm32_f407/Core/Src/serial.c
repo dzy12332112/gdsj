@@ -4,6 +4,9 @@
 #include "chassis.h"
 #include "mpu6050.h"
 #include "battery.h"
+#if defined(IMU_FREERTOS)
+#include "imu_rtos.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -294,7 +297,15 @@ void Serial_Task(void){
   high=low=0;
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
-  used=snprintf(odom+n,sizeof odom-n,",m1raw=%lu",(unsigned long)r.m1_pulses);
+#if defined(IMU_FREERTOS)
+  used=snprintf(odom+n,sizeof odom-n,",rtos=1,izn=%lu,izage=%lu,izmax=%lu,izto=%lu",
+                (unsigned long)MPU6050_GoodSamples(),(unsigned long)MPU6050_AgeMs(),
+                (unsigned long)MPU6050_MaxGapMs(),(unsigned long)ImuRTOS_Timeouts());
+  if(used<=0 || used>=(int)sizeof odom-n) return;
+  n+=used;
+#endif
+  used=snprintf(odom+n,sizeof odom-n,",ground=2,oledbusy=%lu,m1raw=%lu",
+                (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses);
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
   for(int i=0;i<3;i++){

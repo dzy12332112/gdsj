@@ -1,7 +1,7 @@
 Dependencies for Project 'guangdiansheji', Target 'guangdiansheji': (DO NOT MODIFY !)
 CompilerVersion: 5060960::V5.06 update 7 (build 960)::.\ARMCC
 F (startup_stm32f407xx.s)(0x6B2BABDB)(--cpu Cortex-M4.fp.sp -g --apcs=interwork -I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include--pd "__UVISION_VERSION SETA 540" --pd "STM32F407xx SETA 1" --pd "_RTE_ SETA 1"--list startup_stm32f407xx.lst --xref -o guangdiansheji\startup_stm32f407xx.o --depend guangdiansheji\startup_stm32f407xx.d)
-F (../Core/Src/main.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\main.o --omf_browse guangdiansheji\main.crf --depend guangdiansheji\main.d)
+F (../Core/Src/main.c)(0x6B2C9483)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\main.o --omf_browse guangdiansheji\main.crf --depend guangdiansheji\main.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -38,11 +38,11 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (../Core/Inc/chassis.h)(0x6B2BB9B7)
-I (../Core/Inc/mpu6050.h)(0x6B2BABCA)
+I (../Core/Inc/mpu6050.h)(0x6B2C9483)
 I (../Core/Inc/serial.h)(0x6B2BABCA)
-I (../Core/Inc/battery.h)(0x6B2BABCA)
+I (../Core/Inc/battery.h)(0x6B2C8FE5)
 F (../Core/Src/motor.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\motor.o --omf_browse guangdiansheji\motor.crf --depend guangdiansheji\motor.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
@@ -81,7 +81,7 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
 I (../Core/Inc/motor.h)(0x6B2BABCA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\math.h)(0x60252378)
 F (../Core/Src/encoder.c)(0x6B2BB6D7)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\encoder.o --omf_browse guangdiansheji\encoder.crf --depend guangdiansheji\encoder.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
@@ -121,9 +121,9 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
 I (../Core/Inc/encoder.h)(0x6B2BB6D7)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
-F (../Core/Src/pid.c)(0x6B2BBB52)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\pid.o --omf_browse guangdiansheji\pid.crf --depend guangdiansheji\pid.d)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
+F (../Core/Src/pid.c)(0x6B2C82DF)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\pid.o --omf_browse guangdiansheji\pid.crf --depend guangdiansheji\pid.d)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (../Core/Inc/pid.h)(0x6B2BB6D7)
 I (../Core/Inc/m1_fit.h)(0x6B2BDA2F)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\math.h)(0x60252378)
@@ -164,14 +164,14 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (../Core/Inc/chassis.h)(0x6B2BB9B7)
 I (../Core/Inc/motor.h)(0x6B2BABCA)
-I (../Core/Inc/mpu6050.h)(0x6B2BABCA)
+I (../Core/Inc/mpu6050.h)(0x6B2C9483)
 I (../Core/Inc/encoder.h)(0x6B2BB6D7)
 I (../Core/Inc/pid.h)(0x6B2BB6D7)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\math.h)(0x60252378)
-F (../Core/Src/mpu6050.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\mpu6050.o --omf_browse guangdiansheji\mpu6050.crf --depend guangdiansheji\mpu6050.d)
+F (../Core/Src/mpu6050.c)(0x6B2C9483)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\mpu6050.o --omf_browse guangdiansheji\mpu6050.crf --depend guangdiansheji\mpu6050.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -208,10 +208,10 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
-I (../Core/Inc/mpu6050.h)(0x6B2BABCA)
+I (../Core/Inc/config.h)(0x6B2C82DF)
+I (../Core/Inc/mpu6050.h)(0x6B2C9483)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\math.h)(0x60252378)
-F (../Core/Src/serial.c)(0x6B2BB731)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\serial.o --omf_browse guangdiansheji\serial.crf --depend guangdiansheji\serial.d)
+F (../Core/Src/serial.c)(0x6B2C9483)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\serial.o --omf_browse guangdiansheji\serial.crf --depend guangdiansheji\serial.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -248,16 +248,17 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (../Core/Inc/serial.h)(0x6B2BABCA)
 I (../Core/Inc/chassis.h)(0x6B2BB9B7)
-I (../Core/Inc/mpu6050.h)(0x6B2BABCA)
-I (../Core/Inc/battery.h)(0x6B2BABCA)
+I (../Core/Inc/mpu6050.h)(0x6B2C9483)
+I (../Core/Inc/battery.h)(0x6B2C8FE5)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\stdio.h)(0x60252374)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\string.h)(0x6025237E)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\math.h)(0x60252378)
-F (../Core/Src/battery.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\battery.o --omf_browse guangdiansheji\battery.crf --depend guangdiansheji\battery.d)
-I (../Core/Inc/battery.h)(0x6B2BABCA)
+F (../Core/Src/battery.c)(0x6B2C8FEF)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\battery.o --omf_browse guangdiansheji\battery.crf --depend guangdiansheji\battery.d)
+I (../Core/Inc/battery.h)(0x6B2C8FE5)
+I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\stdint.h)(0x6025237E)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -266,7 +267,6 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_def.h)(0x6B2BABD9)
 I (../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f4xx.h)(0x6B2BABD7)
 I (../Drivers/CMSIS/Device/ST/STM32F4xx/Include/stm32f407xx.h)(0x6B2BABD6)
 I (../Drivers/CMSIS/Include/core_cm4.h)(0x6B2BABD8)
-I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\stdint.h)(0x6025237E)
 I (../Drivers/CMSIS/Include/cmsis_version.h)(0x6B2BABD8)
 I (../Drivers/CMSIS/Include/cmsis_compiler.h)(0x6B2BABD8)
 I (../Drivers/CMSIS/Include/cmsis_armcc.h)(0x6B2BABD8)
@@ -294,10 +294,10 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_pwr_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\stdio.h)(0x60252374)
 I (C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\include\string.h)(0x6025237E)
-F (../Core/Src/stm32f4xx_it.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\stm32f4xx_it.o --omf_browse guangdiansheji\stm32f4xx_it.crf --depend guangdiansheji\stm32f4xx_it.d)
+F (../Core/Src/stm32f4xx_it.c)(0x6B2C9483)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\stm32f4xx_it.o --omf_browse guangdiansheji\stm32f4xx_it.crf --depend guangdiansheji\stm32f4xx_it.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -335,10 +335,10 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
 I (../Core/Inc/stm32f4xx_it.h)(0x6B2BABCA)
-I (../Core/Inc/config.h)(0x6B2BC6FD)
+I (../Core/Inc/config.h)(0x6B2C82DF)
 I (../Core/Inc/chassis.h)(0x6B2BB9B7)
 I (../Core/Inc/serial.h)(0x6B2BABCA)
-F (../Core/Src/stm32f4xx_hal_msp.c)(0x6B2BABCA)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\stm32f4xx_hal_msp.o --omf_browse guangdiansheji\stm32f4xx_hal_msp.crf --depend guangdiansheji\stm32f4xx_hal_msp.d)
+F (../Core/Src/stm32f4xx_hal_msp.c)(0x6B2C9483)(--c99 -c --cpu Cortex-M4.fp.sp -g -O3 --apcs=interwork --split_sections -I ../Core/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc -I ../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy -I ../Drivers/CMSIS/Device/ST/STM32F4xx/Include -I ../Drivers/CMSIS/Include-I.\RTE\_guangdiansheji-IC:\Users\30418\AppData\Local\Arm\Packs\ARM\CMSIS\6.1.0\CMSIS\Core\Include-D__UVISION_VERSION="540" -DSTM32F407xx -D_RTE_ -DUSE_HAL_DRIVER -DSTM32F407xx-o guangdiansheji\stm32f4xx_hal_msp.o --omf_browse guangdiansheji\stm32f4xx_hal_msp.crf --depend guangdiansheji\stm32f4xx_hal_msp.d)
 I (../Core/Inc/main.h)(0x6B2BABCA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal.h)(0x6B2BABD9)
 I (../Core/Inc/stm32f4xx_hal_conf.h)(0x6B2BABCA)
@@ -376,11 +376,11 @@ I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_ex.h)(0x6B2BABDA)
 I (../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h)(0x6B2BABDA)
 F (..\Core\Inc\chassis.h)(0x6B2BB9B7)()
-F (..\Core\Inc\config.h)(0x6B2BC6FD)()
+F (..\Core\Inc\config.h)(0x6B2C82DF)()
 F (..\Core\Inc\encoder.h)(0x6B2BB6D7)()
 F (..\Core\Inc\main.h)(0x6B2BABCA)()
 F (..\Core\Inc\motor.h)(0x6B2BABCA)()
-F (..\Core\Inc\mpu6050.h)(0x6B2BABCA)()
+F (..\Core\Inc\mpu6050.h)(0x6B2C9483)()
 F (..\Core\Inc\pid.h)(0x6B2BB6D7)()
 F (..\Core\Inc\stm32f4xx_hal_conf.h)(0x6B2BABCA)()
 F (..\Core\Inc\stm32f4xx_it.h)(0x6B2BABCA)()

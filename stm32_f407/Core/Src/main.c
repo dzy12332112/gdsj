@@ -26,6 +26,9 @@
 #include "mpu6050.h"
 #include "serial.h"
 #include "battery.h"
+#if defined(IMU_FREERTOS)
+#include "imu_rtos.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -148,6 +151,9 @@ int main(void)
   Chassis_Init();
 #endif
   Serial_Init();
+#if defined(IMU_FREERTOS)
+  ImuRTOS_Start();
+#endif
 
   /* USER CODE END 2 */
 

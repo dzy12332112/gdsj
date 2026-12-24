@@ -24,6 +24,13 @@ float Encoder_Sample(float rpm[3], int32_t count[3]){
  return .01f;
 }
 int Battery_PinMillivolts(void){return 1100;}
+uint32_t Battery_OledBusy(void){return 3;}
+#if defined(IMU_FREERTOS)
+uint32_t MPU6050_GoodSamples(void){return 201;}
+uint32_t MPU6050_AgeMs(void){return 2;}
+uint32_t MPU6050_MaxGapMs(void){return 6;}
+uint32_t ImuRTOS_Timeouts(void){return 1;}
+#endif
 unsigned MPU6050_ReadZ(uint32_t t,float *v){ (void)t; *v=0; return imu; }
 unsigned MPU6050_Diag(unsigned s){return s;}
 unsigned MPU6050_ProbeCount(void){return 0;}
@@ -98,6 +105,13 @@ int main(int argc,char **argv){
  assert(fabsf(r.target[1]-k*(.8660254f*1.2f+.4f+.65f))<.01f);
  assert(fabsf(r.target[2]-k*(-.8660254f*1.2f+.4f+.65f))<.01f);
  assert(strstr(telemetry,"V=1.200/-0.800/5.000") && strstr(telemetry,"fw=full1"));
+ assert(strstr(telemetry,",ground=2,oledbusy=3,m1raw="));
+#if defined(IMU_FREERTOS)
+ assert(strstr(telemetry,",rtos=1,izn=201,izage=2,izmax=6,izto=1,"));
+ assert(strlen(telemetry)<576); // 50 ms at 115200 baud, 8N1
+#else
+ assert(!strstr(telemetry,",rtos="));
+#endif
  stop();
  send_frame("V,0,0,120.00000\n");
  r=advance(10);
