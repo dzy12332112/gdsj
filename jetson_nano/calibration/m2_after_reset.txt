@@ -1,0 +1,6 @@
+short_1798096359577.jsonl
+start Q
+{"key": "Q", "metres": 0.4834089109726547, "side": 0.019821272726601752, "yaw_deg": -0.3778656658887771, "drive_deg": 0.653315125897922, "peak_mps": 0.24460075633570716, "coast": 0.004956830072746832, "settle_ms": 250, "gaps": 0, "encoder_intervals": 0, "world": [0.3278059626780401, 0.35583747539149624, -0.006594999999999986], "review": false}
+stop verified
+start Z
+stop verified

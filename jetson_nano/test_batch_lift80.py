@@ -25,6 +25,15 @@ class PortAB(Fake):
 
 
 class TestBatch(unittest.TestCase):
+    def test_no_mixed_batch_on_v9(self):
+        class Closed(PortAB):
+            def readline(self):
+                return super().readline().replace(b'gcal=2',b'gcal=3,m2rev=9').replace(b'lift=1',b'lift=0')
+        port=Closed()
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError,'legacy PWM'):
+            batch.run(Path(tmp),port)
+        self.assertEqual(port.writes,[])
+
     @patch('cal3.time.sleep')
     def test_loss_during_pulse(self,*args):
         class Drop(PortAB):

@@ -6,15 +6,10 @@
 #define IMU_CAL_TRIES 5U // 每次200个样本，重试期间禁止电机运动
 #define IMU_MAX_STD_DPS 1.0f // 校准标准差上限，度/秒
 #define GYRO_Z_SIGN (-1.0f) // 按轮速与陀螺仪对比修正，实测逆时针应为正
-#define TEST_YAW_LIMIT_RAD 0.2617994f // 四段平移测试偏航15度仅报警
 #define GYRO_DEAD_DPS 0.15f // 去除静止微小漂移，单位度/秒
-#define PWM_BENCH_TEST 0 // 1: 三轮正转离线标定，0: 恢复原闭环
-#define BENCH_LEVELS {20,30,40,50,60,70,80,90,100} // 三轮正转，单位%
-#define BENCH_RUN_MS 5000U
-#define BENCH_REST_MS 3000U
-#define BENCH_SKIP_MS 2000U // 不统计前2秒起步数据
-#if BENCH_SKIP_MS >= BENCH_RUN_MS
-#error Invalid_bench_window
+// 所有运动指令均使用轮速反馈。禁止旧版占空比标定构建。
+#if defined(PWM_BENCH_TEST) && PWM_BENCH_TEST
+#error Direct PWM calibration is not supported
 #endif
 #define BOOT_TEST 0    // 上电执行一次前进、后退、左移、右移
 #define START_MIN_RPM 10.0f // 微小纠偏不触发起步补偿
@@ -37,18 +32,20 @@
 #define TEST_WAIT_MS 2000U // 上电等待
 #define TEST_X_M 0.90f // 前进目标X，后退回原点
 #define TEST_Y_M 0.90f // 左移目标Y，右移回原点
-#define POINT_TOL_M 0.0020f // 两轴均进入20mm后停止驱动
+#define POINT_TOL_M 0.0020f // 两轴均进入2mm后停止驱动
 #define POINT_KP 1.8f // 位置误差转为平移速度
 #define HEADING_KP 1.5f // 航向纠偏增益
-#define POINT_TIMEOUT_MS 12000U // 单段超时仅报警，不作为到点判据
 #define CONTROL_MS 10U
 #define WHEEL_R 0.028f // 车轮直径56mm，半径以米为单位
 #define BASE_R 0.130f
+// Chassis tracking, tuned from manual straight/strafe logs at 0.5 m/s.
+#define TRACK_HEADING_KP 3.3f
+#define TRACK_RATE_KP .38f
+#define TRACK_CROSS_KP 1.45f
+#define TRACK_SIDE_SHEAR .11f
 // 每轮转一圈的 B 上升沿总数，含齿轮比。按各车轮手转10圈的净计数绝对值除以10。
 // 理论值 = 1024 * 车轮齿数 / 编码器齿数（单级啮合）。
 #define WHEEL_COUNTS {7545.6f,7480.8f,7476.5f}
-#define REVERSE_FAULT_MS 150U
-#define STALL_FAULT_MS 300U // 闭环持续施力却没有有效轮速反馈
 /* 俯视，暂定上方1号轮为车头，右下2号，左下3号。径向角逆时针为正。 */
 #define ANGLE_DEG 0.0f
 #define WHEEL_STEP_DEG (-120.0f) // 电机编号沿顺时针递增
@@ -59,7 +56,38 @@
 /* 每行对应一路，依次为 Kp Ki Kd，输出为带符号占空比 */
 #define PID_GAINS {{0.00035f,0.004f,0.f},{0.00055f,0.006f,0.f},{0.00040f,0.0045f,0.f}}
 // Short ground moves only. Blend back to nominal gains from 100 to 150 RPM.
-#define SHORT_MOVE_GAINS {{0.00039f,0.0032f},{0.00060f,0.0048f},{0.00044f,0.0036f}}
+#define SHORT_MOVE_GAINS {{0.00039f,0.0032f},{0.00054f,0.0032f},{0.00044f,0.0036f}}
+// Pure strafe launch only. Multipliers apply after RPM interpolation.
+#define SIDE_START_KP_SCALE {0.88f,1.50f,0.95f}
+#define SIDE_PROGRESS_GAP 0.15f
+// M2 reverse translation only. Reduce the existing directional FF scale
+// near the measured 56 RPM point, retaining the same interpolation band.
+#define M2_REVERSE_FF_SCALE 0.84f
+// Candidate rolling duties for M2 reverse on profile 1 only. The low end
+// covers right-rear diagonal travel; the upper points cover reverse and
+// left-rear travel. Recheck under load before treating these as calibrated.
+#define M2_REV_ROLL_POINTS {{10.f,.072f},{16.f,.090f},{22.f,.099f},{30.f,.106f},{45.f,.116f},{60.f,.128f},{70.f,.140f}}
+// 重载低速平移，按 M1/M2 分开。起步前馈最多保持 130ms，
+// 随后 90ms 退回滚动前馈。断续反馈不重新计时。
+#define M1_START_FF .185f
+#define M2_START_FF .155f
+#define LOW_START_HOLD_MS 130.f
+#define LOW_START_FADE_MS 90.f
+#define M1_START_CAP .20f
+#define M2_START_CAP .17f
+// M2 反向低速起步试调。仅在持续同向运动时短时增加余量。
+#define M2_REV_ASSIST_CAP .18f
+#define M2_REV_ASSIST_RISE_MS 40.f
+#define M2_REV_ASSIST_END_MS 150.f
+// 正向在起步窗口结束后接管，反向在首个 50ms 窗口后逐步接管。
+#define M2_ROLL_BASE .107f
+#define M2_REV_ROLL_BASE .115f
+#define M2_ROLL_LAG .136f
+#define M2_ROLL_BLEND_MS 60.f
+// 由同向脉冲确认的负载补偿。停止计数后只短时保留，不累计误差。
+#define M2_LOAD_HOLD_MS 60.f
+#define M2_LOAD_FADE_MS 100.f
+#define M2_LOAD_GAIN .065f
 
 // PC0 分压倍率=(上电阻+下电阻)/下电阻。0 表示只显示 ADC 引脚电压。
 #define BAT_DIVIDER 0.0f
@@ -68,11 +96,3 @@
 #define BAT_FULL_MV 12600U
 
 #define ROS_CH340 1 // 1: USART3 接 Jetson，USART2 调试；0: 恢复原分配
-
-// 仅通过串口 TEST,FWD 或 TEST,REV 触发，三轮同向短转
-#define WIRE_TEST_ONLY 0 // 确认三轮方向与停车后改为0，恢复ROS闭环
-#define WIRE_TEST_DEFAULT_PERCENT 15U // 未指定百分比时沿用原验线档
-#define WIRE_TEST_MS 250U
-// PWM+DIR 落地短测，仅接受串口逐段触发，不自动启动
-#define GROUND_TEST_MS 400U
-#define VELOCITY_TIMEOUT_MS 450U // 兼容现有 400 ms 短测，连续行驶需周期刷新

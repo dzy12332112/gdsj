@@ -1,0 +1,6 @@
+复用当前建图会话。
+正在通过 X11 打开 RViz …
+Map 384 x 384, 0.050 m/cell
+fault=0  imu=2  PWM=0/0/0  ack=0
+Ready. No motion command sent.
+请切到 ROS-Mapping-Keys，清场后按回车。

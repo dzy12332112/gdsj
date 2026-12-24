@@ -1,0 +1,4 @@
+Warning: No xauth data; using fake authentication data for X11 forwarding.
+The X11 connection broke: I/O error (code 1)
+XIO:  fatal IO error 25 (Inappropriate ioctl for device) on X server "localhost:11.0"
+      after 2445 requests (2445 known processed) with 0 events remaining.

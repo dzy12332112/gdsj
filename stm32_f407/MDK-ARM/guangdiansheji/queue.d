@@ -1,0 +1,15 @@
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/queue.c
+guangdiansheji\queue.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+guangdiansheji\queue.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/FreeRTOS.h
+guangdiansheji\queue.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+guangdiansheji\queue.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+guangdiansheji\queue.o: ../RTOS/FreeRTOSConfig.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/projdefs.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/portable.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/deprecated_definitions.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/portable/RVDS/ARM_CM4F/portmacro.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/mpu_wrappers.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/task.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/list.h
+guangdiansheji\queue.o: ../Middlewares/FreeRTOS/include/queue.h

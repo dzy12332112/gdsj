@@ -6,7 +6,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#if ENCODER_ONLY || PWM_BENCH_TEST || BOOT_TEST
+#if ENCODER_ONLY || BOOT_TEST
 #error The IMU RTOS build requires normal command-driven chassis mode.
 #endif
 #if configTICK_RATE_HZ != 1000U || __NVIC_PRIO_BITS != configPRIO_BITS

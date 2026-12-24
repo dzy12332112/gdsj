@@ -15,4 +15,9 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz/TopDownOrtho
-      Scale: 55
+      Scale: 48
+Window Geometry:
+  X: 12
+  Y: 40
+  Width: 966
+  Height: 730

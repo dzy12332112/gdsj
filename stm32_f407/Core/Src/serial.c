@@ -171,23 +171,13 @@ static int parse(const char *s,Twist *v){
  s+=2;
  return number(&s,',',&v->x) && number(&s,',',&v->y) && number(&s,0,&v->w);
 }
-// 保留旧帧宽度。只有 100% 和 1000‰ 允许多占一位。
-// 逐字节校验，避免截断或把错误后缀当作满量程命令。
-static int read_duty(const char *s,unsigned width,unsigned *duty){
- unsigned value=0,full=1;
- for(unsigned i=0;i<width;i++){
-  if(s[i]<'0' || s[i]>'9') return 0;
-  value=value*10U+(unsigned)(s[i]-'0');
-  full*=10U;
- }
- if(s[width]){
-  if(s[width]<'0' || s[width]>'9' || s[width+1]) return 0;
-  value=value*10U+(unsigned)(s[width]-'0');
-  if(value!=full) return 0;
- }
- if(!value) return 0;
- *duty=value;
- return 1;
+// Explicit RPM comparison only. Old percentage commands must never be
+// interpreted as RPM or bypass the controller.
+static int m1_rpm(const char *line,unsigned len){
+ if(len!=8 || (memcmp(line,"M1A,",4) && memcmp(line,"M1B,",4)) ||
+    (line[4]!='+' && line[4]!='-')) return 0;
+ int rpm=!memcmp(line+5,"250",3)?250:(!memcmp(line+5,"350",3)?350:0);
+ return line[4]=='-' ? -rpm : rpm;
 }
 static void receive(void){
  static char line[64];
@@ -208,28 +198,10 @@ static void receive(void){
    if(len && line[len-1]=='\r') len--;
    line[len]=0;
    Twist v;
-   unsigned duty;
-   if(!drop && (len==8 || len==11 || len==12) &&
-      (!memcmp(line,"TEST,FWD",8) || !memcmp(line,"TEST,REV",8)) &&
-      (len==8 || (line[8]==',' && read_duty(line+9,2,&duty)))){
-    Chassis_WireTest(line[5]=='F' ? 1 : -1,len==8 ? WIRE_TEST_DEFAULT_PERCENT : duty);
-   }
-   else if(!drop && len==8 && (!memcmp(line,"M1A,",4) || !memcmp(line,"M1B,",4)) &&
-           (line[4]=='+' || line[4]=='-') && read_duty(line+5,3,&duty) &&
-           (duty==250 || duty==350)){
-    Chassis_M1Test(line[4]=='-' ? -(int)duty : (int)duty,line[2]=='B');
-   }
-   else if(!drop && (len==11 || len==12) && (!memcmp(line,"LIFT,",5) || !memcmp(line,"L600,",5)) &&
-           line[5]>='1' && line[5]<='3' && line[6]==',' &&
-           (line[7]=='+' || line[7]=='-') && read_duty(line+8,3,&duty)){
-    Chassis_LiftedTest(line[5]-'1',line[7]=='-' ? -(int)duty : (int)duty,line[1]=='6');
-   }
-   else if(!drop && (len==8 || len==9) && !memcmp(line,"CAL,",4) && line[5]==',' &&
-           strchr("FBLRAC",line[4]) && read_duty(line+6,2,&duty)){
-    Chassis_GroundTest(line[4],duty);
-   }
-   else if(!drop && parse(line,&v)){
-    Chassis_Command(v);
+   int rpm=m1_rpm(line,len);
+   if(!drop && rpm){
+    if(!Chassis_M1Test(rpm,line[2]=='B')) rejected++;
+   }else if(!drop && parse(line,&v) && Chassis_Command(v)){
     requested=v;accepted++;cmd_ms=now;
    }else rejected++;
    len=drop=0;
@@ -237,29 +209,6 @@ static void receive(void){
   else if(!drop) line[len++]=(char)c;
  }
 }
-// 台架模式下两个串口独立发送，避免某一串口忙时漏发另一口的汇总。
-static void bench_tx(UART_HandleTypeDef *uart,unsigned port,const Report *r,uint32_t now){
- static char buf[2][160];
- static unsigned next[2];
- static uint32_t last[2];
- // 离线标定结束才发，两个串口分别循环回放内存中的整组数据。
- if(!r->bench_done || !r->bench_rows || uart->gState!=HAL_UART_STATE_READY) return;
- if(next[port]>=r->bench_rows){
-  if(now-last[port]<3000U) return;
-  next[port]=0;
- }
- char *line=buf[port];
- BenchRow row=Chassis_BenchRow(next[port]);
- int n=snprintf(line,sizeof buf[0],
-    "CAL,%u,PWM=%u%%,M1=%.2f,M2=%.2f,M3=%.2f,N=%u\r\n",
-    next[port]+1,row.percent,row.rpm[0],row.rpm[1],row.rpm[2],row.samples);
- if(n>0 && n<(int)sizeof buf[0] &&
-    HAL_UART_Transmit_IT(uart,(uint8_t*)line,n)==HAL_OK){
-  next[port]++;
-  last[port]=now;
- }
-}
-
 void Serial_Task(void){
  static char odom[640],debug[320];
  // 主循环异步观察 PE9/11/14 的电平。仅证明采样到过高或低，不测量驱动端电压。
@@ -272,28 +221,24 @@ void Serial_Task(void){
  uint32_t now=HAL_GetTick();
  if(now-sent<50U) return;
  sent=now;
- Report r=Chassis_Report();
- if(PWM_BENCH_TEST){
-  bench_tx(&huart2,0,&r,now); // PA2 TX，PA3 RX
-  bench_tx(&huart3,1,&r,now); // 板载CH340C
-  return;
- }
+ Report r=ROS_UART.gState==HAL_UART_STATE_READY ? Chassis_OdomReport() : Chassis_Report();
  if(ROS_UART.gState==HAL_UART_STATE_READY){
   int n=snprintf(odom,sizeof odom,"O,%.4f,%.4f,%.4f\n",r.actual.x,r.actual.y,r.actual.w);
   // O 帧协议不变。另起一行上报控制器实际写入的占空比和编码器增量。
   if(n<=0 || n>=(int)sizeof odom) return;
   int used=snprintf(odom+n,sizeof odom-n,
-    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=%u,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=1,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%u,dirtest=%u,gcal=2,ccr=%d/%d/%d",
+    // Legacy Jetson requires fixed fault and wd fields. hold=1 identifies continuous drive.
+    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=0,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=450/0,hold=1,dirtest=0,gcal=3,ccr=%d/%d/%d",
     (unsigned long)rx_bytes,(unsigned long)accepted,(unsigned long)rejected,
     (unsigned long)rx_errors,(unsigned long)last_error,(unsigned long)overruns,
-    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,r.fault,
+    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,
     MPU6050_Diag(r.imu),MPU6050_ProbeCount(),MPU6050_Id(0),MPU6050_Id(1),
     MPU6050_BusError(0),MPU6050_BusError(1),
     (unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_6),(unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_7),
     MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)now,
     r.pulse_peak[0],r.pulse_peak[1],r.pulse_peak[2],Battery_PinMillivolts(),high,low,
     (unsigned long)r.sample_us,(unsigned long)r.total[0],(unsigned long)r.total[1],(unsigned long)r.total[2],
-    (unsigned)VELOCITY_TIMEOUT_MS,r.expired,(unsigned)WIRE_TEST_ONLY,r.ccr[0],r.ccr[1],r.ccr[2]);
+    r.ccr[0],r.ccr[1],r.ccr[2]);
   high=low=0;
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
@@ -304,8 +249,9 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",ground=2,oledbusy=%lu,m1raw=%lu",
-                (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses);
+  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=3,side=1,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
+                (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
+                (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges);
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
   for(int i=0;i<3;i++){
@@ -318,8 +264,8 @@ void Serial_Task(void){
  }
  if(DBG_UART.gState==HAL_UART_STATE_READY){
   // 调试口每50ms输出车体速度、相对起点位移及航向，后接原三轮调试数据
-  int pos=snprintf(debug,sizeof debug,"vx=%.4f,vy=%.4f,x=%.4f,y=%.4f,yaw=%.4f fault=%u imu=%u gz=%.4f err=%u n=%u attempt=%u sd=%.3f dt_us=%lu ",
-                   r.actual.x,r.actual.y,r.pos_x,r.pos_y,r.yaw,r.fault,r.imu,r.gyro_z,
+  int pos=snprintf(debug,sizeof debug,"vx=%.4f,vy=%.4f,x=%.4f,y=%.4f,yaw=%.4f imu=%u gz=%.4f err=%u n=%u attempt=%u sd=%.3f dt_us=%lu ",
+                   r.actual.x,r.actual.y,r.pos_x,r.pos_y,r.yaw,r.imu,r.gyro_z,
                    MPU6050_Diag(r.imu),MPU6050_Samples(),
                    MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)r.dt_us);
   if(pos<=0 || pos>=(int)sizeof debug) return;

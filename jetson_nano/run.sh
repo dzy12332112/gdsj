@@ -44,12 +44,18 @@ if [[ $mode == install ]]; then
 fi
 source "$ws/devel/setup.bash"
 case "$mode" in
+ recover)
+   echo 'Inspect the wheels and encoders. Exit teleop/navigation and keep the chassis stationary.'
+   read -r -p 'Type RESET after inspection to clear the fault at zero output: ' answer
+   [[ "$answer" == RESET ]] || exit 1
+   exec rosservice call /chassis/recover
+   ;;
  key) exec rosrun omni_keyboard keys.py ;;
  save) mkdir -p "$(dirname "$map")"; exec rosrun map_server map_saver -f "${map%.yaml}" ;;
  rviz) exec rviz -d "$root/robot.rviz" ;;
  nav|amcl) [[ -s $map ]] || { echo "Missing map: $map"; exit 1; } ;;
  mapping|base) ;;
- *) echo "install | base | mapping | key | save | amcl | nav | rviz"; exit 2 ;;
+ *) echo "install | base | mapping | key | recover | save | amcl | nav | rviz"; exit 2 ;;
 esac
 for p in "$BASE_PORT" "$LASER_PORT"; do
  [[ -c $p && -r $p && -w $p ]] || { echo "Check serial port and dialout permissions: $p"; exit 1; }

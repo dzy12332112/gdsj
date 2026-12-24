@@ -9,3 +9,6 @@ trap 'rm -rf "$out"' EXIT
 "$out/test"
 "$out/test" stall
 "$out/test" reverse
+"$out/test" m2stall
+"$out/test" m2positive
+"$out/test" m1low

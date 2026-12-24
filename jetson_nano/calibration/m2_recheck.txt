@@ -1,0 +1,15 @@
+short_1798096252074.jsonl
+start F
+{"key": "F", "metres": 0.5046831499048529, "side": -0.010303584289947574, "yaw_deg": 4.241893036251051, "drive_deg": 0.18664100176386586, "peak_mps": 0.22289829519312165, "coast": 0.025919790527621278, "settle_ms": 400, "gaps": 0, "encoder_intervals": 0, "world": [0.5046831499048529, -0.010303584289947574, 0.07403500000000002], "review": false}
+stop verified
+start B
+{"key": "B", "metres": 0.5088337945581745, "side": -0.0009991452254860078, "yaw_deg": 1.0992195299584835, "drive_deg": -0.8363751414422199, "peak_mps": 0.2503513924417297, "coast": 0.026435708389647816, "settle_ms": 350, "gaps": 0, "encoder_intervals": 0, "world": [-0.002830680537430026, -0.046944281410145276, 0.09322000000000003], "review": false}
+stop verified
+start L
+{"key": "L", "metres": 0.5023559465153098, "side": 0.009638459501986938, "yaw_deg": 3.7362577820480984, "drive_deg": 4.341730932052596, "peak_mps": 0.24133831026175684, "coast": 0.021135987249301547, "settle_ms": 300, "gaps": 0, "encoder_intervals": 0, "world": [-0.05918911754645379, 0.4523333202091987, 0.15843], "review": false}
+stop verified
+start R
+{"key": "R", "metres": 0.49301112098848304, "side": 0.008824562469399245, "yaw_deg": -10.766163449405735, "drive_deg": -1.226129681579963, "peak_mps": 0.2479324504779477, "coast": 0.011201438954032583, "settle_ms": 300, "gaps": 0, "encoder_intervals": 0, "world": [0.0273063379540859, -0.03311119206676815, -0.02947500000000001], "review": true}
+stop verified
+start Q
+stop verified

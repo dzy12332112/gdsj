@@ -21,6 +21,11 @@ static uint32_t previous[3],last_us;
 static uint32_t m1_pulses;
 static uint16_t m1_last;
 uint32_t Encoder_M1Pulses(void){return m1_pulses;}
+static uint16_t m2_last;
+static volatile uint32_t m2_dir_events;
+static uint32_t m2_pulses,m2_dir_snapshot;
+uint32_t Encoder_M2Pulses(void){return m2_pulses;}
+uint32_t Encoder_M2DirectionEdges(void){return m2_dir_snapshot;}
 
 // 定时器只向上计数。方向变化时先结算旧方向，周期读取时也结算一次。
 static void collect(unsigned i){
@@ -36,6 +41,7 @@ static void direction_irq(unsigned i){
  uint16_t pin=inputs[i].dir;
  if(__HAL_GPIO_EXTI_GET_IT(pin)){
   __HAL_GPIO_EXTI_CLEAR_IT(pin);
+  if(i==1) ++m2_dir_events;
   collect(i);
  }
 }
@@ -103,6 +109,11 @@ float Encoder_Sample(float rpm[3],int32_t delta[3]){
  // Same TIM2 sample, before applying direction. One wrap per 10 ms is sufficient.
  m1_pulses+=(uint16_t)(last[0]-m1_last);
  m1_last=last[0];
+ // Sample the two M2 inputs in the same critical section as signed counts.
+ // EXTI activity is diagnostic only; it is not a substitute for wheel speed.
+ m2_pulses+=(uint16_t)(last[1]-m2_last);
+ m2_last=last[1];
+ m2_dir_snapshot=m2_dir_events;
  __set_PRIMASK(mask);
  uint32_t us=now-last_us;
  last_us=now;

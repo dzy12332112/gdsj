@@ -41,6 +41,7 @@ guangdiansheji\serial.o: ../Core/Inc/serial.h
 guangdiansheji\serial.o: ../Core/Inc/chassis.h
 guangdiansheji\serial.o: ../Core/Inc/mpu6050.h
 guangdiansheji\serial.o: ../Core/Inc/battery.h
+guangdiansheji\serial.o: ../RTOS/imu_rtos.h
 guangdiansheji\serial.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 guangdiansheji\serial.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
 guangdiansheji\serial.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\math.h

@@ -1,0 +1,2 @@
+Warning: No xauth data; using fake authentication data for X11 forwarding.
+检测到其他工程正在使用 ROS 或串口，未强制结束。

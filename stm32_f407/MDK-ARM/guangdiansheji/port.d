@@ -1,0 +1,12 @@
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/portable/RVDS/ARM_CM4F/port.c
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/FreeRTOS.h
+guangdiansheji\port.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+guangdiansheji\port.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+guangdiansheji\port.o: ../RTOS/FreeRTOSConfig.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/projdefs.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/portable.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/deprecated_definitions.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/portable/RVDS/ARM_CM4F/portmacro.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/mpu_wrappers.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/task.h
+guangdiansheji\port.o: ../Middlewares/FreeRTOS/include/list.h

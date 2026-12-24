@@ -7,7 +7,7 @@ import math
 import signal
 import sys
 import time
-from collections import namedtuple
+from collections import deque, namedtuple
 
 D = math.sqrt(.5)
 directions = dict(F=(1,0), B=(-1,0), L=(0,1), R=(0,-1),
@@ -15,7 +15,7 @@ directions = dict(F=(1,0), B=(-1,0), L=(0,1), R=(0,-1),
                   A=(0,0), W=(0,0))
 zero = b'V,0,0,0\n'
 COUNTS = (7545.6, 7480.8, 7476.5)
-Frame = namedtuple('Frame', 'up counts vx vy w rpm off imu cmd status')
+Frame = namedtuple('Frame', 'up counts vx vy w rpm off imu cmd status m2rev fault')
 Pose = namedtuple('Pose', 'x y yaw')
 origin = Pose(0.,0.,0.)
 # Distance after the zero command plus half a telemetry sample at 0.18 m/s.
@@ -28,6 +28,9 @@ def parse(o,d,stopping=False):
         raise RuntimeError('missing O/D')
     x,y,w = map(float,o.split(',')[1:])
     fields = dict(pair.split('=',1) for pair in d.split(',')[1:])
+    if not stopping and fields.get('m2rev') in ('9','10','11','12') and (
+            fields.get('gcal')!='3' or fields.get('lift')!='0' or fields.get('ground')!='2'):
+        raise RuntimeError('invalid closed-loop firmware flags')
     if not stopping and (fields['fault']!='0' or fields['wd'].split('/')[1]!='0'
                          or fields['imu'] not in ('0','2','3')):
         raise RuntimeError('controller not ready: '+d)
@@ -35,11 +38,13 @@ def parse(o,d,stopping=False):
     counts = tuple(map(int,fields['sum'].split('/')))
     cmd = tuple(map(float,fields['V'].split('/')))
     if (len(counts)!=3 or not all(0<=n<2**32 for n in counts) or len(cmd)!=3
-            or not all(map(math.isfinite,[x,y,w]+rpm+list(cmd))) or max(map(abs,rpm))>130):
+            or not all(map(math.isfinite,[x,y,w]+rpm+list(cmd)))
+            or (not stopping and max(map(abs,rpm))>130)):
         raise RuntimeError('invalid or excessive wheel feedback')
     return Frame(int(fields['up']), counts,x,y,w,max(map(abs,rpm)),
                  fields['ccr']=='0/0/0',int(fields['imu']),cmd,
-                 tuple(fields[k] for k in ('err','bad','ov')))
+                 tuple(fields[k] for k in ('err','bad','ov')),fields.get('m2rev') in ('2','3','4','5','6','7','8','9','10','11','12'),
+                 int(fields['fault']))
 
 
 def advance(prev, cur):
@@ -64,9 +69,36 @@ def integrate(pose,dx,dy,da):
     return Pose(pose.x+dx*co-dy*si,pose.y+dx*si+dy*co,pose.yaw+da)
 
 
-def translation(a,b,pose,rate,speed=0.):
+class DiagonalTracking:
+    """Watch net M2 travel for the two diagonals with small M2 targets."""
+    def __init__(self,key):
+        self.sign={'Q':1,'Z':-1}.get(key,0)
+        self.window=deque()
+        self.weight=0.
+
+    def update(self,prev,cur,ms):
+        if not self.sign or not prev.m2rev or not cur.m2rev:
+            self.weight=0.
+            self.window.clear()
+            return
+        pulses=(cur.counts[1]-prev.counts[1]+2**31)%2**32-2**31
+        self.window.append((ms,self.sign*pulses))
+        elapsed=sum(dt for dt,_ in self.window)
+        while elapsed-self.window[0][0]>=300:
+            elapsed-=self.window.popleft()[0]
+        net=sum(n for _,n in self.window)*60000/(COUNTS[1]*elapsed)
+        if elapsed>=300 and net<4.:
+            raise RuntimeError('M2 net travel too low: %.2f rpm over %d ms'%(net,elapsed))
+        # Ramp correction in over 200 ms. Withdraw on lost/reversed feedback.
+        if ms>80 or self.sign*pulses*60000/(COUNTS[1]*ms)<4:
+            self.weight=0.
+        else:
+            self.weight=min(1.,self.weight+ms/200.)
+
+
+def translation(a,b,pose,rate,speed=0.,following=0.,diagonal_speed=.18):
     if a and b:
-        # Equal components keep the MCU in one feed-forward profile. Crossing
+        # Keep abs(vx)>=abs(vy) to stay in one feed-forward profile. Crossing
         # abs(vx)==abs(vy) would repeatedly reset all three integrators.
         # Right-forward consistently coasts counterclockwise. Pre-bias only
         # near the endpoint; keep both translation components equal.
@@ -74,7 +106,23 @@ def translation(a,b,pose,rate,speed=0.):
         if a>0 and b<0:
             bias=-math.radians(3.)*min(1.,max(0.,(a*pose.x+b*pose.y-.28)/.08))
         w=max(-.14,min(.14,1.65*(bias-pose.yaw)-.18*rate))
-        return round(.18*a,3),round(.18*b,3),round(w,3)
+        ref=diagonal_speed
+        angle=0.
+        if a*b>0 and following:
+            # Correct positive cross-track drift in the starting
+            # frame. Bound the steering change to 4 degrees, at fixed speed.
+            side=a*pose.y-b*pose.x
+            if side>.004:
+                angle=following*max(0.,min(math.radians(4),pose.yaw+math.atan2(1.2*(side-.004),ref)))
+        c,s=math.cos(angle),math.sin(angle)
+        x,y=round(ref*(a*c+b*s),3),round(ref*(b*c-a*s),3)
+        if a<0 and b<0 and w>0:
+            # For Z, a positive yaw correction cancels M2 translation.
+            # Use only the available yaw rate above 15 RPM of reverse travel.
+            # Do not increase the requested translation or change yaw sign.
+            budget=(-math.sqrt(.75)*x+.5*y-15*2*math.pi*.028/60)/.13
+            w=min(w,max(0.,math.floor(1000*budget)/1000))
+        return x,y,round(w,3)
     # Small, bounded corrections in the segment's start frame. Keep pure
     # forward runs out of lateral startup compensation for tiny errors.
     side=a*pose.y-b*pose.x
@@ -104,6 +152,25 @@ def turn_done(turn,progress,rate):
     return progress+lead>=math.pi/6
 
 
+def approach_speed(ref, elapsed_ms):
+    if ref != .24:
+        return ref
+    # Let the driven wheels take up the load before raising the target.
+    return min(ref,.19+.05*max(0,elapsed_ms-200)/500.)
+
+
+def wheel_trim(prev, cur, ms, trim):
+    # A 50ms M3 mean above 90 RPM preceded two >130 RPM peaks.
+    # Reduce translation before the hard stop. Restore it more slowly.
+    n=(cur.counts[2]-prev.counts[2]+2**31)%2**32-2**31
+    rpm=abs(n)*60000/(COUNTS[2]*ms)
+    if rpm>78 or cur.rpm>90:
+        return min(.05,trim+.00030*ms)
+    if rpm<69 and cur.rpm<82:
+        return max(0.,trim-.00006*ms)
+    return trim
+
+
 def sample(port,log,stopping=False):
     t = time.monotonic()
     o = port.readline().decode().strip()
@@ -129,17 +196,23 @@ def stop(port,log):
         f=sample(port,log,stopping=True)
         quiet=quiet+1 if idle(f) else 0
         if quiet>=5:
-            print('stop verified',flush=True)
+            print('stop verified, fault=%d'%f.fault,flush=True)
+            if f.fault and sys.exc_info()[0] is None:
+                raise RuntimeError('controller not ready after stop: fault=%d'%f.fault)
             return
     raise RuntimeError('stop unconfirmed')
 
 
-def run(port,log,key,world):
+def run(port,log,key,world,diagonal_speed=.18):
+    if diagonal_speed!=.18 and (key not in ('Z','Q') or diagonal_speed!=.24):
+        raise ValueError('unsupported ground trial')
     a,b = directions[key]
     turn = {'A':1,'W':-1}.get(key,0)
-    target = (round(a*.18,3),round(b*.18,3),turn*.65)
+    target = (round(a*diagonal_speed,3),round(b*diagonal_speed,3),turn*.65)
     for _ in range(10):
         prev = sample(port,log)
+        if diagonal_speed==.24 and not prev.m2rev:
+            raise RuntimeError('missing M2 tracking')
         if not idle(prev):
             raise RuntimeError('not stationary')
     start = time.monotonic()
@@ -151,7 +224,10 @@ def run(port,log,key,world):
     gap_age = 10000
     rate=0.
     speed=0.
+    tracking=DiagonalTracking(key)
     previous_target = target
+    start_up=prev.up
+    trim=0.
     print('start',key,flush=True)
     try:
         while True:
@@ -161,10 +237,18 @@ def run(port,log,key,world):
                     raise RuntimeError('no progress before deadline')
                 previous_target=target
                 if not turn:
-                    target=translation(a,b,pose,rate,speed)
+                    ref=min(approach_speed(diagonal_speed,(prev.up-start_up)%2**32),diagonal_speed-trim)
+                    if diagonal_speed==.24:
+                        # Avoid commanding more acceleration when already over speed.
+                        ref=max(.19,ref-min(.04,max(0.,speed-.225)*.85))
+                    target=translation(a,b,pose,rate,speed,tracking.weight,ref)
                 port.write(('V,%.3f,%.3f,%.3f\n'%target).encode())
             f=sample(port,log)
             dx,dy,da,ms,enc = advance(prev,f)
+            if stopped is None and any(prev.cmd) and any(f.cmd):
+                tracking.update(prev,f,ms)
+                if diagonal_speed==.24:
+                    trim=wheel_trim(prev,f,ms,trim)
             prev=f
             rate+=ms/(ms+75.)*(1000*da/ms-rate)
             speed+=ms/(ms+65.)*(1000*(dx*a+dy*b)/ms-speed)
@@ -194,7 +278,9 @@ def run(port,log,key,world):
                 if ((stopped is None and abs(pose.yaw)>.15) or abs(pose.yaw)>.22
                         or abs(side)>.07 or not -.01<=dist<=.60):
                     raise RuntimeError(('tracking',dist,side,pose.yaw,peak))
-                reached=dist>=.5-LEAD[key]
+                # Allow for the higher approach speed until measured coast is available.
+                lead=LEAD[key] if diagonal_speed==.18 else (.046 if key=='Z' else .040)
+                reached=dist>=.5-lead
             if t>.45 and progress<.02:
                 raise RuntimeError('no progress')
             if stopped is None and reached:
@@ -230,8 +316,10 @@ def interrupt(*_):
 
 if __name__=='__main__':
     import serial
-    if len(sys.argv)!=3 or sys.argv[1]!='--ready' or sys.argv[2] not in (
-            'F','BLRQZEC','FBLRQZECAW','FBLRQZEC','LRQZECAW','LQZECAW','QZECAW','ZQECAW','BLRQZECAW','FB','LR','RL','QZ','EC','AW'):
+    stepped = len(sys.argv)==3 and sys.argv[1]=='--ready-024' and sys.argv[2] in ('Z','Q')
+    if not stepped and (len(sys.argv)!=3 or sys.argv[1]!='--ready' or sys.argv[2] not in (
+            'CAW','CEAW','Z','Q','ZQ',
+            'F','BLRQZEC','FBLRQZECAW','FBLRQZEC','LRQZECAW','LQZECAW','QZECAW','ZQECAW','BLRQZECAW','FB','LR','RL','QZ','EC','AW')):
         sys.exit('ground clearance required')
     for sig in (signal.SIGHUP,signal.SIGTERM):
         signal.signal(sig,interrupt)
@@ -244,4 +332,4 @@ if __name__=='__main__':
             for _ in range(6):
                 if p.readline().startswith(b'D,'):
                     break
-            world=run(p,log,key,world)
+            world=run(p,log,key,world,.24 if stepped else .18)

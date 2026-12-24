@@ -1,0 +1,13 @@
+short_1798096541810.jsonl
+start C
+{"key": "C", "metres": 0.495635387236264, "side": 0.020384483050703173, "yaw_deg": -1.0072598038399865, "drive_deg": -1.6506914077719013, "peak_mps": 0.27594051895290767, "coast": 0.018941717037549766, "settle_ms": 350, "gaps": 0, "encoder_intervals": 0, "world": [-0.3648811495069171, 0.3360531371146482, -0.017579999999999988], "review": false}
+stop verified
+start E
+{"key": "E", "metres": 0.501380861742097, "side": -0.009535344906384635, "yaw_deg": -1.6870742277627073, "drive_deg": -3.323011972309991, "peak_mps": 0.250822746177455, "coast": 0.02215553009955673, "settle_ms": 300, "gaps": 0, "encoder_intervals": 0, "world": [-0.023498430963877267, -0.03127713771155653, -0.047025], "review": false}
+stop verified
+start A
+{"key": "A", "metres": 0.0, "side": -0.0, "yaw_deg": 31.283495614142957, "drive_deg": 17.33641372561967, "peak_mps": 0.0810388795579011, "coast": 0.2434225000000001, "settle_ms": 350, "gaps": 0, "encoder_intervals": 0, "world": [-0.023326949540908814, -0.031745059411247556, 0.49897500000000017], "review": false}
+stop verified
+start W
+{"key": "W", "metres": 0.0, "side": -0.0, "yaw_deg": -32.526957269025615, "drive_deg": -21.949440173666705, "peak_mps": 0.049593951244078144, "coast": 0.1846125, "settle_ms": 400, "gaps": 0, "encoder_intervals": 0, "world": [-0.019894124207846843, -0.03121621558362544, -0.06872749999999986], "review": false}
+stop verified

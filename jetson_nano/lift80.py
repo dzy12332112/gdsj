@@ -16,6 +16,8 @@ class FullRunner(Runner):
 
     def read(self, idle=False):
         d = super().read(idle)
+        if d.get('gcal') != '2':
+            raise RuntimeError('legacy PWM batch unavailable on closed-loop firmware')
         if d['fw'] != 'full1' or d.get('lift') != '1':
             raise RuntimeError('full1 single-wheel firmware required')
         # Stop a failed start before the end of the open-loop pulse.

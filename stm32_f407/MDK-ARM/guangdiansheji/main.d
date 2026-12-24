@@ -41,3 +41,4 @@ guangdiansheji\main.o: ../Core/Inc/chassis.h
 guangdiansheji\main.o: ../Core/Inc/mpu6050.h
 guangdiansheji\main.o: ../Core/Inc/serial.h
 guangdiansheji\main.o: ../Core/Inc/battery.h
+guangdiansheji\main.o: ../RTOS/imu_rtos.h

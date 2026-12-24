@@ -44,6 +44,19 @@ class Port:
 
 
 class TestCal(unittest.TestCase):
+    def test_v9_refuses_duty_before_write(self):
+        import io
+        class ClosedPort(Port):
+            def readline(self):
+                return super().readline().replace(b'gcal=2',b'gcal=3,lift=0,m2rev=9')
+        p=ClosedPort()
+        runner=cal3.Runner(p,io.StringIO())
+        runner.settle()
+        for runner.extended in (False,True):
+            with self.assertRaisesRegex(RuntimeError,'legacy PWM'):
+                runner.measure('old',(1,-100))
+        self.assertEqual(p.writes,[])
+
     def test_570_synthetic_telemetry(self):
         self.check_synthetic_telemetry(570)
 

@@ -1,0 +1,19 @@
+short_1798097394276.jsonl
+start Z
+{"key": "Z", "metres": 0.4961780602116109, "side": 0.0449758294809309, "yaw_deg": 0.4683929975194479, "drive_deg": -2.462572603472278, "peak_mps": 0.23011584039348532, "coast": 0.01832465850424747, "settle_ms": 300, "gaps": 0, "encoder_intervals": 0, "world": [-0.3190481570361611, -0.38265358506707325, 0.008174999999999998], "review": true}
+stop verified
+start Q
+{"key": "Q", "metres": 0.4903945991821929, "side": 0.060187246377251646, "yaw_deg": -1.5776392888927215, "drive_deg": -3.6981560886718987, "peak_mps": 0.2440147741428785, "coast": 0.008897903043953603, "settle_ms": 200, "gaps": 0, "encoder_intervals": 0, "world": [-0.018038442347732185, 0.00914039038013816, -0.019360000000000002], "review": true}
+stop verified
+start E
+{"key": "E", "metres": 0.5004252560772292, "side": -0.0037474930111201232, "yaw_deg": -1.3481696919428285, "drive_deg": -1.2587882759024196, "peak_mps": 0.2673413174202596, "coast": 0.02045715182359875, "settle_ms": 300, "gaps": 0, "encoder_intervals": 0, "world": [0.32619847096901433, -0.35409565977731455, -0.042890000000000005], "review": false}
+stop verified
+start C
+{"key": "C", "metres": 0.4922588492373495, "side": 0.008218735889113898, "yaw_deg": -2.1014659530910764, "drive_deg": -0.18535184672482172, "peak_mps": 0.250331180638769, "coast": 0.01769890328254009, "settle_ms": 350, "gaps": 0, "encoder_intervals": 0, "world": [-0.012691796451803959, 0.0030313609303613547, -0.07956750000000001], "review": false}
+stop verified
+start A
+{"key": "A", "metres": 0.0, "side": 0.0, "yaw_deg": 27.97652646009662, "drive_deg": 16.107276015615266, "peak_mps": 0.05903507432027168, "coast": 0.20715750000000005, "settle_ms": 250, "gaps": 0, "encoder_intervals": 0, "world": [-0.013379923793724402, 0.00559518299205969, 0.408715], "review": false}
+stop verified
+start W
+{"key": "W", "metres": 0.0, "side": 0.0, "yaw_deg": -31.50394112581953, "drive_deg": -22.73038164843002, "peak_mps": 0.08945127165110622, "coast": 0.15312749999999992, "settle_ms": 250, "gaps": 0, "encoder_intervals": 0, "world": [-0.016456294902944223, 0.013161889808229186, -0.1411325], "review": false}
+stop verified

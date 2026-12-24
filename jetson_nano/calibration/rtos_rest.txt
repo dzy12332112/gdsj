@@ -1,0 +1,10 @@
+short_1798095838955.jsonl
+start C
+{"key": "C", "metres": 0.4869803485105674, "side": 0.0317636289117135, "yaw_deg": -1.048942483435755, "drive_deg": -0.758739360201993, "peak_mps": 0.2608227367389584, "coast": 0.013918486425047671, "settle_ms": 400, "gaps": 0, "encoder_intervals": 0, "world": [-0.36680738413497604, 0.3218868293378447, -0.018307500000000008], "review": false}
+stop verified
+start A
+{"key": "A", "metres": 0.0, "side": 0.0, "yaw_deg": 30.11809945884686, "drive_deg": 18.13669252596864, "peak_mps": 0.06626228188041822, "coast": 0.20911500000000016, "settle_ms": 350, "gaps": 0, "encoder_intervals": 0, "world": [-0.3691056342108982, 0.3220175618394267, 0.5073525000000001], "review": false}
+stop verified
+start W
+{"key": "W", "metres": 0.0, "side": 0.0, "yaw_deg": -33.567305385534404, "drive_deg": -23.077880551176868, "peak_mps": 0.09359401690279139, "coast": 0.18307499999999988, "settle_ms": 250, "gaps": 0, "encoder_intervals": 0, "world": [-0.3708153934470421, 0.3225651396210867, -0.07850749999999991], "review": false}
+stop verified

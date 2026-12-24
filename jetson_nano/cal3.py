@@ -38,7 +38,10 @@ def fields(s):
     if d.get('fw') not in ('cal3','full1') or d['wd'] != '450/0' or d['fault'] != '0':
         raise RuntimeError('firmware, timeout or fault: '+s)
     # Speed feedback comes from encoders. Reject calibration and unknown states.
-    if d['imu'] not in ('0','2','3') or d['dirtest'] != '0' or d['gcal'] != '2':
+    closed = d.get('m2rev') in ('9','10','11','12')
+    valid = (d.get('gcal') == '2' and not closed) or (
+        d.get('gcal') == '3' and closed and d.get('lift') == '0')
+    if d['imu'] not in ('0','2','3') or d['dirtest'] != '0' or not valid:
         raise RuntimeError('IMU or configuration: '+s)
     for k, typ, n in [('V',float,3), ('ccr',int,3), ('io',int,2),
                       ('sum',int,3), ('pk',float,3)]:
@@ -119,6 +122,8 @@ class Runner:
             i,duty=spec
             if i not in range(3) or not 1<=abs(duty)<=1000:
                 raise ValueError('invalid wheel or permille')
+            if not self.prev or self.prev.get('gcal') != '2':
+                raise RuntimeError('legacy PWM calibration unavailable, use closed-loop V commands')
             command=('%s,%d,%+04d\n'%('L600' if self.extended else 'LIFT',i+1,duty)).encode()
         else:
             command=('V,%.3f,%.3f,%.3f\n'%spec).encode()

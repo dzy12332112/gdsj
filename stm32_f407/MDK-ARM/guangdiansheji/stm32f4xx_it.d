@@ -40,3 +40,4 @@ guangdiansheji\stm32f4xx_it.o: ../Core/Inc/stm32f4xx_it.h
 guangdiansheji\stm32f4xx_it.o: ../Core/Inc/config.h
 guangdiansheji\stm32f4xx_it.o: ../Core/Inc/chassis.h
 guangdiansheji\stm32f4xx_it.o: ../Core/Inc/serial.h
+guangdiansheji\stm32f4xx_it.o: ../RTOS/imu_rtos.h

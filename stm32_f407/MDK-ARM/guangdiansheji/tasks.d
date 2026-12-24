@@ -1,0 +1,16 @@
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/tasks.c
+guangdiansheji\tasks.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+guangdiansheji\tasks.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/FreeRTOS.h
+guangdiansheji\tasks.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stddef.h
+guangdiansheji\tasks.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
+guangdiansheji\tasks.o: ../RTOS/FreeRTOSConfig.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/projdefs.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/portable.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/deprecated_definitions.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/portable/RVDS/ARM_CM4F/portmacro.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/mpu_wrappers.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/task.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/list.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/timers.h
+guangdiansheji\tasks.o: ../Middlewares/FreeRTOS/include/stack_macros.h

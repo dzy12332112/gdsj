@@ -1,14 +1,170 @@
 #!/usr/bin/env python
-import curses, rospy, time
+import curses, json, math, os, rospy, time
+from collections import deque
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+from std_msgs.msg import String
+
+
+def bounded(value, limit):
+    return max(-limit, min(limit, value))
+
+
+class LineAssist(object):
+    """Hold the starting line for manual cardinal moves in odom coordinates."""
+    # On this load lateral travel loses about 0.10-0.16 m of forward
+    # displacement per metre left, relative to encoder odometry.
+    SIDE_SHEAR = .11
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.origin = None
+        self.errors = (0., 0.)
+        self.key = None
+
+    def command(self, key, requested, pose, now, imu_ok):
+        vx, vy, wz = requested
+        speed = math.hypot(vx, vy)
+        if key not in ('w', 's', 'a', 'd') or not speed or wz:
+            # A terminal timeout always sends zero. Retain only the reference
+            # through the initial OS key-repeat delay, never the motion.
+            if key:
+                self.reset()
+            return requested
+        if pose is None or not 0 <= now-pose[0] < .18:
+            self.reset()
+            return requested
+        _, x, y, yaw, rate = pose
+        if self.key != key or not 0 <= now-self.last_key < .70:
+            self.key = key
+            self.origin = x, y, yaw
+            self.started = now
+        elif now-self.last_key > .20:
+            self.started = now
+        self.last_key = now
+        ox, oy, h = self.origin
+        # Direction and left normal of this particular move, including S/D.
+        ux, uy = vx/speed, vy/speed
+        nx = -uy*math.cos(h)-ux*math.sin(h)
+        ny = -uy*math.sin(h)+ux*math.cos(h)
+        cross = (x-ox)*nx + (y-oy)*ny
+        # Positive cross track is left of travel for BOTH A and D.
+        # Correct the measurement too, or feedback cancels the trim.
+        shear = self.SIDE_SHEAR if key in ('a', 'd') else 0.
+        along = (x-ox)*ny - (y-oy)*nx
+        cross += shear*along
+        angle = math.atan2(math.sin(yaw-h), math.cos(yaw-h))
+        self.errors = (angle, cross)
+
+        # Ease the initial wheel-speed step while retaining the selected cruise.
+        cruise = min(speed, .20+1.5*(now-self.started))
+        # Hold the line in the original frame, then rotate into base_link.
+        # Keep the translational norm constant while correcting cross track.
+        lateral = bounded(-1.45*cross, min(.050, .13*cruise))
+        steer = bounded(math.atan2(lateral, cruise)-angle, .16) - math.atan(shear)
+        cs, sn = math.cos(steer), math.sin(steer)
+        correction = -3.3*angle-.38*rate
+        if shear and imu_ok:
+            # M1 reaches rolling speed earlier. Fade as the other wheels
+            # catch up, and leave any opposite yaw to the feedback loop.
+            start = max(0., 1.-(now-self.started)/.35)
+            if uy*angle >= -.01 and uy*rate >= -.05:
+                correction -= uy*min(.18, .45*cruise)*start
+        if not imu_ok:
+            correction *= .45
+        turn = bounded(correction, min(.60, 1.25*cruise))
+        return cruise*(ux*cs-uy*sn), cruise*(uy*cs+ux*sn), turn
+
+
+class Feedback(object):
+    """Latest odometry snapshot and matched diagnostic history."""
+    def __init__(self):
+        self.recent = deque(maxlen=100)
+        self.last_fault = '0'
+        self.key = '-'
+        self.status = 'Waiting for chassis feedback'
+        self.saved = ''
+        self.pose = None
+        self.imu_ok = False
+        self.board_tracking = False
+        self.sent = (0.,0.,0.)
+        self.errors = (0.,0.)
+        self.log_until = 0.
+        self.drive_file = 'drive_%d_%d.jsonl' % (int(time.time()*1000), os.getpid())
+        self.log_failed = False
+
+    def odometry(self, msg):
+        p = msg.pose.pose
+        q = p.orientation
+        state = (msg.header.stamp.to_sec(), p.position.x, p.position.y,
+                 2*math.atan2(q.z, q.w), msg.twist.twist.angular.z)
+        self.pose = None if any(math.isnan(v) or math.isinf(v) for v in state) else state
+
+    def log_drive(self, stamp, line):
+        folder = os.environ.get('OMNI_LOG_DIR')
+        if not folder or self.log_failed:
+            return
+        if self.key != '-':
+            self.log_until = stamp+.65
+        if stamp > self.log_until:
+            return
+        record = dict(t=stamp, key=self.key, command=self.sent, pose=self.pose,
+                      errors=self.errors, diag=line)
+        try:
+            if not os.path.isdir(folder):
+                os.makedirs(folder)
+            with open(os.path.join(folder, self.drive_file), 'a') as out:
+                out.write(json.dumps(record, separators=(',',':'))+'\n')
+        except (IOError, OSError):
+            self.log_failed = True
+            self.saved = 'Could not save drive log'
+
+    def update(self, msg):
+        stamp = time.time()
+        self.recent.append('%.3f key=%s %s\n' % (stamp, self.key, msg.data.strip()))
+        f = dict(p.split('=', 1) for p in msg.data.split(',') if '=' in p)
+        self.imu_ok = f.get('imu') == '2'
+        self.board_tracking = f.get('track') == '3'
+        self.log_drive(stamp, msg.data.strip())
+        fault = f.get('fault')
+        if fault is None:
+            self.status = 'Invalid chassis feedback'
+            return
+        if fault == '0':
+            self.status = 'M2 target/RPM/PWM/count  ' + f.get('M2', '-').strip()
+        else:
+            reason = {'1':'M1 reverse', '2':'M2 reverse', '3':'M3 reverse',
+                      '4':'M1 low RPM', '5':'M2 low RPM', '6':'M3 low RPM',
+                      '7':'M1 encoder'}.get(fault, 'chassis')
+            self.status = 'STOP fault=%s %s | X exit, inspect vehicle' % (fault, reason)
+            if fault != self.last_fault:
+                self.save(stamp)
+        self.last_fault = fault
+
+    def save(self, stamp):
+        folder = os.environ.get('OMNI_LOG_DIR', os.path.expanduser('~/omni/logs'))
+        name = 'teleop_%d_%d.log' % (int(stamp * 1000), os.getpid())
+        try:
+            if not os.path.isdir(folder):
+                os.makedirs(folder)
+            with open(os.path.join(folder, name), 'w') as log:
+                log.writelines(self.recent)
+            self.saved = 'Log: ' + name
+        except (IOError, OSError):
+            self.saved = 'Could not save telemetry log'
+
 
 def run(win):
     win.timeout(100)
-    win.addstr("W/S forward/back  A/D left/right  Q/E yaw  Z/C diagonals\n+/- speed  [/] yaw rate  SPACE stop  X exit\n")
+    win.addstr("W/S forward/back  A/D left/right  Q CW  E CCW  Z/C diagonals\n+/- speed  [/] yaw rate  SPACE stop  X exit\n")
     # Integer steps avoid drift when adjusting the setpoint repeatedly.
-    linear_steps, yaw_steps = 4, 7
+    linear_steps, yaw_steps = 10, 16
+    assist = LineAssist()
+    # ROS base_link axes. The serial bridge alone handles STM32 polarity.
     keys = dict(w=(1,0,0),s=(-1,0,0),a=(0,1,0),d=(0,-1,0),
-                q=(0,0,1),e=(0,0,-1),z=(.707,.707,0),c=(.707,-.707,0))
+                q=(0,0,-1),e=(0,0,1),z=(.707,.707,0),c=(.707,-.707,0))
     while not rospy.is_shutdown():
         k=win.getch()
         ch=chr(k).lower() if 0<=k<128 else ''
@@ -20,12 +176,36 @@ def run(win):
         speed, yaw = linear_steps/20.0, yaw_steps/10.0
         x,y,w=keys.get(ch,(0,0,0))
         m=Twist()
-        m.linear.x,m.linear.y,m.angular.z=x*speed,y*speed,w*yaw
+        requested = (x*speed,y*speed,w*yaw)
+        if feedback.board_tracking:
+            assist.reset()
+            sent = requested
+        else:
+            sent = assist.command(ch, requested, feedback.pose,
+                                  time.time(), feedback.imu_ok)
+        m.linear.x,m.linear.y,m.angular.z = sent
+        feedback.sent, feedback.errors = sent, assist.errors
+        feedback.key = ch if ch in keys else '-'
         pub.publish(m)
         win.addstr(2,0,"%.2f m/s  %.1f rad/s   key: %s   "%(speed,yaw,ch or '-'))
+        rows, cols = win.getmaxyx()
+        if rows >= 6 and cols >= 2:
+            for row, line in enumerate((feedback.status, feedback.saved), 3):
+                win.addstr(row, 0, line[:cols-1].ljust(cols-1))
+        if rows >= 7 and cols >= 2:
+            if feedback.board_tracking:
+                line = 'STM32 track=3   Raw ROS commands   IMU ' + (
+                    'OK' if feedback.imu_ok else 'unavailable')
+            else:
+                line = 'Yaw %+.1f deg   Cross %+.1f cm   Turn %+.2f rad/s' % (
+                    math.degrees(assist.errors[0]),100.*assist.errors[1],sent[2])
+            win.addstr(5, 0, line[:cols-1].ljust(cols-1))
         time.sleep(.03)
 
 rospy.init_node('omni_keyboard',disable_signals=True)
+feedback = Feedback()
+sub = rospy.Subscriber('/chassis/diag', String, feedback.update, queue_size=10)
+odom_sub = rospy.Subscriber('/odom', Odometry, feedback.odometry, queue_size=1)
 pub=rospy.Publisher('/cmd_vel',Twist,queue_size=1)
 try:
     curses.wrapper(run)

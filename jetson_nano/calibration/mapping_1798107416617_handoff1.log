@@ -1,0 +1,8 @@
+正在接管本项目的旧会话 …
+[0m[ INFO] [1798111913.218926685]: Waiting for the map[0m
+[0m[ INFO] [1798111913.437342503]: Received a 384 X 384 map @ 0.050 m/pix[0m
+[0m[ INFO] [1798111913.437410951]: Writing map occupancy data to /home/jetson/omni/maps/room_20261224_193152_9992.pgm[0m
+[0m[ INFO] [1798111913.450301600]: Writing map occupancy data to /home/jetson/omni/maps/room_20261224_193152_9992.yaml[0m
+[0m[ INFO] [1798111913.450538510]: Done
+[0m
+Saved /home/jetson/omni/maps/room_20261224_193152_9992.yaml

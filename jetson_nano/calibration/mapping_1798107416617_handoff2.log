@@ -1,0 +1,14 @@
+正在接管本项目的旧会话 …
+[0m[ INFO] [1798112060.820576465]: Waiting for the map[0m
+[0m[ INFO] [1798112061.072675064]: Received a 384 X 384 map @ 0.050 m/pix[0m
+[0m[ INFO] [1798112061.072747824]: Writing map occupancy data to /home/jetson/omni/maps/room_20261224_193419_10605.pgm[0m
+[0m[ INFO] [1798112061.085739264]: Writing map occupancy data to /home/jetson/omni/maps/room_20261224_193419_10605.yaml[0m
+[0m[ INFO] [1798112061.085983066]: Done
+[0m
+Saved /home/jetson/omni/maps/room_20261224_193419_10605.yaml
+正在启动底盘、雷达和新的 gmapping …
+正在通过 X11 打开 RViz …
+Map 384 x 384, 0.050 m/cell
+fault=0  imu=2  PWM=0/0/0  ack=0  hold=1  side=0
+Ready. No motion command sent.
+请切到 ROS-Mapping-Keys，清场后按回车。

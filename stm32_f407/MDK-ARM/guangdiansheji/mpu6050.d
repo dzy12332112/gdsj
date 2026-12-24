@@ -38,4 +38,5 @@ guangdiansheji\mpu6050.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_tim_
 guangdiansheji\mpu6050.o: ../Drivers/STM32F4xx_HAL_Driver/Inc/stm32f4xx_hal_uart.h
 guangdiansheji\mpu6050.o: ../Core/Inc/config.h
 guangdiansheji\mpu6050.o: ../Core/Inc/mpu6050.h
+guangdiansheji\mpu6050.o: ../RTOS/imu_rtos.h
 guangdiansheji\mpu6050.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\math.h
