@@ -265,6 +265,23 @@ class FullRange(unittest.TestCase):
         self.assertEqual(batch('wwwx'),'x')
         self.assertEqual(batch('wwww'),'w')
         self.assertEqual(batch('wwww',False),'')
+        self.assertEqual(batch('ww x',False),' ')
+        self.assertEqual(batch('wwx',False),'x')
+        # A delayed X11 reply cannot extend the lease from its arrival.
+        link_type = ns['X11Link']
+        link = object.__new__(link_type)
+        link.confirmed = None
+        link.stop = threading.Event()
+        link.display = 1
+        link.lib = NS(xcb_connection_has_error=lambda _: True, xcb_disconnect=lambda _: None)
+        self.assertFalse(link.fresh())
+        link.confirmed = 10.
+        with patch.dict(link_type.fresh.__globals__, clock=lambda: 10.12):
+            self.assertTrue(link.fresh())
+        with patch.dict(link_type.fresh.__globals__, clock=lambda: 10.15):
+            self.assertFalse(link.fresh())
+        link._probe()
+        self.assertFalse(link.fresh())
         self.assertEqual(batch('w'*80),'')
         feedback.update(NS(data='D,track=4,imu=2,fault=0'))
         self.assertEqual(feedback.board_tracking,'4')

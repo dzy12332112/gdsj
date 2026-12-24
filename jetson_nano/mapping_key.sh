@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Interactive X11 terminal for an existing mapping session.
+# Interactive SSH or X11 terminal for an existing mapping session.
 set -eo pipefail
 cd "$(dirname "$0")"
 source "${OMNI_WS:-$HOME/omni_nano_ws}/devel/setup.bash"
@@ -11,7 +11,12 @@ echo 'Z/C diagonals   +/- speed   [/] turn rate'
 echo 'Default 0.50 m/s and 1.6 rad/s'
 echo 'Requires STM32 track=5, hold=0 and 200 ms watchdog'
 echo 'After timeout release keys and press SPACE.'
-if [[ -n "$DISPLAY" ]]; then export OMNI_MAPPING_X11=1; fi
+if [[ -n ${SSH_TTY:-} && $(tty) == "$SSH_TTY" ]]; then
+  unset OMNI_MAPPING_X11
+  echo 'SSH keyboard | keep this terminal focused'
+elif [[ -n "$DISPLAY" ]]; then
+  export OMNI_MAPPING_X11=1
+fi
 echo 'SPACE stop   X exit driving and save a new map'
 echo 'Press ENTER to enable keys. Type x then ENTER to cancel.'
 while true; do

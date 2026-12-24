@@ -249,7 +249,7 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=1,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
+  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=2,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
                 (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
                 (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges);
   if(used<=0 || used>=(int)sizeof odom-n) return;

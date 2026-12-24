@@ -77,7 +77,13 @@ PY
     exit 1
   fi
 fi
-if command -v xterm >/dev/null; then
+# Read keys directly from the interactive SSH PTY. Forwarded RViz draws
+# can delay X11 replies even while stdin is receiving fresh key repeats.
+if [[ -t 0 && -t 1 && -n ${SSH_TTY:-} && $(tty) == "$SSH_TTY" ]]; then
+  exec 9>&-
+  echo '请在当前 SSH 终端遥控，清场后按回车。RViz 仅用于显示。'
+  exec bash ./mapping_key.sh
+elif command -v xterm >/dev/null; then
   echo '请切到 ROS-Mapping-Keys，清场后按回车。'
   nohup setsid xterm -T ROS-Mapping-Keys -geometry 66x16+989+70 -fa Monospace -fs 10 \
     -bg grey12 -fg white -e bash ./mapping_key.sh 9>&- </dev/null >logs/keys.log 2>&1 &

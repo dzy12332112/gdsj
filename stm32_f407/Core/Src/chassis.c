@@ -164,17 +164,40 @@ static float lateral_mix(Twist v){
 
 typedef struct {
  float ux,uy,heading,cross,rate,age,idle,bias;
+ float side_ms,lead_deg;
  unsigned gyro,straight;
 } Tracking;
 static Tracking track;
 
+// During a tap, even a small forward trim splits M2/M3 in both directions.
+// Yaw adds the same RPM to both, so keep that loop active throughout.
+static float side_steer(float steer,float uy,float dt,float *cut){
+ float ms=track.side_ms;
+ track.side_ms=fminf(SIDE_EQUAL_MS+SIDE_STEER_RAMP_MS,ms+1000.f*dt);
+ if(ms>=SIDE_EQUAL_MS)
+  return steer*((ms-SIDE_EQUAL_MS)/SIDE_STEER_RAMP_MS);
+ // The first sample predates the command. Signed RPM * seconds * 6 is
+ // net wheel angle in degrees, already scaled for each encoder's CPR.
+ // Positive lead means M2 is ahead, negative means M3 is ahead.
+ if(ms>0.f)
+  track.lead_deg-=uy*(data.rpm[1]-data.rpm[2])*dt*6.f;
+ float gap=track.lead_deg-clip(track.lead_deg,SIDE_LEAD_DEADBAND_DEG);
+ float fade=fminf(1.f,(SIDE_EQUAL_MS-ms)/LOW_START_FADE_MS);
+ *cut=fade*clip(gap*SIDE_LEAD_CUT_PER_DEG,SIDE_LEAD_MAX_CUT);
+ return 0.f;
+}
+
 // Wire axes are all the negatives of ROS axes. Thus requested minus
 // measured wire yaw is the physical CCW heading error, while BOTH planar
 // vectors are negated and their cross product keeps its sign.
-static Twist track_twist(Twist v,Twist measured,float dt){
+static Twist track_twist(Twist v,Twist measured,float dt,float *side_cut){
  float speed=sqrtf(v.x*v.x+v.y*v.y);
  float spin=BASE_R*fabsf(v.w);
  unsigned gyro=data.imu==IMU_OK;
+ int pure_side=!v.x && v.y && !v.w;
+ // A new tap must not inherit the previous tap's travel or steering,
+ // even if the heading reference survives a keyboard repeat gap.
+ if(!pure_side) track.side_ms=track.lead_deg=0.f;
  // A zero packet ALWAYS removes drive. Preserve only the reference during
  // keyboard repeat gaps. Track rotation while coasting, never command it.
  if(!v.x && !v.y && !v.w && ros && !m1_target && track.straight &&
@@ -241,6 +264,7 @@ static Twist track_twist(Twist v,Twist measured,float dt){
  v.w+=blend*clip(trim,authority);
  float cross=clip(-TRACK_CROSS_KP*track.cross,fminf(.05f,.13f*speed));
  float steer=blend*clip(atan2f(cross,speed)-track.heading,.16f)-atanf(side*TRACK_SIDE_SHEAR);
+ if(pure_side) steer=side_steer(steer,uy,dt,side_cut);
  float c=cosf(steer),s=sinf(steer);
  track.age=fminf(.35f,track.age+dt);
  return (Twist){speed*(ux*c-uy*s),speed*(uy*c+ux*s),v.w};
@@ -310,7 +334,8 @@ void Chassis_Tick(void){
  if(expired) track=(Tracking){0};
  int moving=(v.x!=0.f || v.y!=0.f || v.w!=0.f);
  int profile=motion_profile(v,moving);
- Twist tracked=track_twist(v,data.actual,dt);
+ float side_cut=0.f;
+ Twist tracked=track_twist(v,data.actual,dt,&side_cut);
  inverse(tracked,data.target);
  if(m1_target){
   profile=m1_profile;
@@ -328,6 +353,11 @@ void Chassis_Tick(void){
   int trim=i==0 && profile==1 && correction<=fminf(.04f,.08f*fabsf(v.x));
   float duty=PID_StepBalanced(i,data.target[i],data.rpm[i],moving,
                              trim ? M1_LINE_TRIM : profile,dt,side_weight);
+  // Only ease the leading follower while it is advancing. Never boost
+  // the other motor, reverse the drive, or continue after a zero command.
+  if(((i==1 && side_cut>0.f) || (i==2 && side_cut<0.f)) &&
+     fabsf(data.target[i])>=START_MIN_RPM && data.rpm[i]*data.target[i]>0.f)
+   duty*=1.f-fabsf(side_cut);
   // M1 was already at 75% while the other two wheels were taking up
   // slack on a loaded strafe. Reduce the leading wheel, never boost a laggard.
   if(i==0 && side_weight>0.f && track.age<.35f && data.imu==IMU_OK &&

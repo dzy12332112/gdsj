@@ -1,6 +1,7 @@
 Visualization Manager:
   Global Options:
     Fixed Frame: map
+    Frame Rate: 5
   Displays:
     - {Class: "rviz/Map", Name: Map, Topic: /map, Enabled: true}
     - {Class: "rviz/LaserScan", Name: Laser, Topic: /scan, Enabled: true}

@@ -88,12 +88,13 @@ static void test_tracking(void){
   stop();
   send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
   u=targets(advance(10));
-  assert(u.w*d>0 && fabsf(u.x/u.y-.11f)<.001f);
+  assert(u.w*d>0 && fabsf(u.x)<.00001f);
   for(int n=0;n<4;n++){
    send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
    u=targets(advance(100));
   }
   assert(fabsf(u.w)<.001f && fabsf(hypotf(u.x,u.y)-.5f)<.001f);
+  assert(fabsf(u.x/u.y-TRACK_SIDE_SHEAR)<.001f);
   send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
   gyro=d*.55f;
   u=targets(advance(100));
@@ -202,6 +203,68 @@ static void test_side_launch(void){
   }
  }
  stop();
+}
+static void test_side_taps(void){
+ for(int d=-1;d<=1;d+=2){
+  const char *frame=d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n";
+  imu=IMU_OK;
+  gyro=.3f*d;
+  // A stale heading and a short zero gap must not split rear targets.
+  for(int click=0;click<3;click++){
+   send_frame(frame);
+   for(int tick=0;tick<11;tick++){
+    Report r=advance(10);
+    assert(fabsf(r.target[1]-r.target[2])<.0001f);
+    assert(r.target[1]*d<0 && r.target[0]*d>0);
+   }
+   assert(targets(Chassis_Report()).w*d<0);
+   stop();
+   off(advance(click==0?20:200));
+  }
+  gyro=0;
+  imu=IMU_OFF;
+  stop();
+  // Repeated V packets extend a hold without restarting the launch.
+  float ratio=0;
+  for(int j=0;j<40;j++){
+   if(j%8==0) send_frame(frame);
+   Twist u=targets(advance(10));
+   float next=u.x/u.y;
+   if(j<20) assert(fabsf(next)<1e-6f);
+   assert(next>=ratio-1e-6f && next-ratio<.009f);
+   ratio=next;
+  }
+  assert(fabsf(ratio-TRACK_SIDE_SHEAR)<1e-5f);
+  stop();
+  // Compare two runs with identical feedback on the leading wheel.
+  // Once the other side falls behind, only the leader should lose drive.
+  for(int leader=1;leader<=2;leader++){
+   float normal[2][10];
+   for(int scenario=0;scenario<3;scenario++){
+    send_frame(frame);
+    for(int j=0;j<10;j++){
+     // Both followers are ahead of stationary M1 by >15%, keeping
+     // the existing three-wheel Kp adjustment off in all three runs.
+     for(int i=1;i<=2;i++)
+      simulated[i]=j==0?0.f:-d*(scenario==0 || (scenario==1 && i==leader)?28.f:13.f);
+     Report r=advance(10);
+     assert(fabsf(r.target[1]-r.target[2])<.0001f);
+     if(scenario==0) normal[0][j]=fabsf(r.duty[leader]);
+     if(scenario==1){
+      normal[1][j]=fabsf(r.duty[3-leader]);
+      // 15 RPM gap = 0.9 degrees per tick. Ignore the first degree.
+      float gap=fmaxf(0.f,.9f*j-1.f);
+      float scale=1.f-fminf(.20f,.04f*gap);
+      assert(fabsf(fabsf(r.duty[leader])-normal[0][j]*scale)<1e-6f);
+     }
+     if(scenario==2) assert(fabsf(fabsf(r.duty[3-leader])-normal[1][j])<1e-6f);
+    }
+    memset(simulated,0,sizeof simulated);
+    stop();
+   }
+  }
+ }
+ puts("PASS A/D taps, equal targets, leader-only feedback, steering ramp");
 }
 static void test_motion_feedback(void){
  // End-to-end serial -> inverse kinematics -> speed feedback -> timer.
@@ -529,6 +592,7 @@ int main(int argc,char **argv){
   printf("PASS %s timeout and stale restart rejected\n",argv[1]);return 0;
  }
  test_side_launch();
+ test_side_taps();
  test_tracking();
  test_motion_feedback();
  test_loops();
@@ -542,7 +606,7 @@ int main(int argc,char **argv){
  assert(fabsf(r.target[2]-k*(-.8660254f*1.2f+.4f+.65f))<.01f);
  assert(strstr(telemetry,"V=1.200/-0.800/5.000") && strstr(telemetry,"fw=full1"));
  assert(strstr(telemetry,",ground=2,oledbusy=3,m1raw="));
- assert(strstr(telemetry,",side=1,m2rev=12,"));
+ assert(strstr(telemetry,",side=2,m2rev=12,"));
  assert(strstr(telemetry,",track=5,"));
  assert(strstr(telemetry,",wd=200/0,hold=0,") && strstr(telemetry,",fault=0,"));
  assert(strstr(telemetry,",lift=0,") && strstr(telemetry,",gcal=3,"));

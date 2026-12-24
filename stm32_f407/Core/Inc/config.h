@@ -44,6 +44,12 @@
 #define TRACK_RATE_KP .38f
 #define TRACK_CROSS_KP 1.45f
 #define TRACK_SIDE_SHEAR .11f
+// Pure strafe: equal rear targets through launch, then restore line tracking.
+#define SIDE_EQUAL_MS 200.f
+#define SIDE_STEER_RAMP_MS 150.f
+#define SIDE_LEAD_DEADBAND_DEG 1.f
+#define SIDE_LEAD_CUT_PER_DEG .04f
+#define SIDE_LEAD_MAX_CUT .20f
 // 每轮转一圈的 B 上升沿总数，含齿轮比。按各车轮手转10圈的净计数绝对值除以10。
 // 理论值 = 1024 * 车轮齿数 / 编码器齿数（单级啮合）。
 #define WHEEL_COUNTS {7545.6f,7480.8f,7476.5f}

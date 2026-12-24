@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-import curses, json, math, os, rospy, time
+import curses, json, math, os, rospy, threading, time
 from collections import deque
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
@@ -12,34 +12,79 @@ class X11Link(object):
     """Check the same forwarded display as the keyboard xterm before motion."""
     def __init__(self):
         import ctypes as ct
-        self.lib = ct.CDLL('libX11.so.6')
-        self.lib.XOpenDisplay.argtypes = [ct.c_char_p]
-        self.lib.XOpenDisplay.restype = ct.c_void_p
-        self.lib.XSync.argtypes = [ct.c_void_p, ct.c_int]
-        self.lib.XCloseDisplay.argtypes = [ct.c_void_p]
-        self.display = self.lib.XOpenDisplay(None)
-        if not self.display:
+        class Cookie(ct.Structure):
+            _fields_ = [('sequence', ct.c_uint)]
+        ptr = ct.c_void_p
+        lib = self.lib = ct.CDLL('libxcb.so.1')
+        lib.xcb_connect.argtypes = [ct.c_char_p, ptr]
+        lib.xcb_connect.restype = ptr
+        lib.xcb_get_input_focus.argtypes = [ptr]
+        lib.xcb_get_input_focus.restype = Cookie
+        lib.xcb_poll_for_reply.argtypes = [ptr, ct.c_uint, ct.POINTER(ptr), ct.POINTER(ptr)]
+        lib.xcb_flush.argtypes = lib.xcb_connection_has_error.argtypes = [ptr]
+        lib.xcb_disconnect.argtypes = [ptr]
+        lib.xcb_disconnect.restype = None
+        self.free = ct.CDLL(None).free
+        self.free.argtypes = [ptr]
+        self.free.restype = None
+        self.display = lib.xcb_connect(None, None)
+        if not self.display or lib.xcb_connection_has_error(self.display):
+            if self.display:
+                lib.xcb_disconnect(self.display)
             raise RuntimeError('No X11 connection for mapping keys')
 
+        self.confirmed = None
+        self.stop = threading.Event()
+        self.worker = threading.Thread(target=self._probe)
+        self.worker.daemon = True
+        self.worker.start()
+
+    def _probe(self):
+        # Pipeline small round trips. Serial probes would leave a blind
+        # interval every time two successive RTTs add up to over 140 ms.
+        import ctypes as ct
+        pending = deque()
+        lib, display = self.lib, self.display
+        last = None
+        try:
+            while not self.stop.is_set() and not lib.xcb_connection_has_error(display):
+                now = clock()
+                if len(pending) < 10 and (last is None or not 0 <= now-last < .025):
+                    pending.append((now, lib.xcb_get_input_focus(display).sequence))
+                    if lib.xcb_flush(display) <= 0:
+                        break
+                    last = now
+                while pending:
+                    start, seq = pending[0]
+                    reply, error = ct.c_void_p(), ct.c_void_p()
+                    if not lib.xcb_poll_for_reply(display, seq, ct.byref(reply), ct.byref(error)):
+                        break
+                    pending.popleft()
+                    self.free(reply)
+                    self.free(error)
+                    if error or not reply:
+                        return
+                    # Never renew from the arrival time of a delayed reply.
+                    self.confirmed = start
+                self.stop.wait(.005 if pending else .025)
+        finally:
+            self.confirmed = None
+            lib.xcb_disconnect(display)
+
     def fresh(self):
-        start = clock()
-        # A blocked or broken display cannot renew motion. The serial bridge
-        # and the board expire independently, even if this process hangs.
-        self.lib.XSync(self.display, 1)
-        return 0 <= clock()-start < .14
+        stamp = self.confirmed
+        return stamp is not None and 0 <= clock()-stamp < .14
 
     def close(self):
-        self.lib.XCloseDisplay(self.display)
+        self.stop.set()
+        self.worker.join(.15)
 
 
 def latest_key(win, ch, keys, link):
     if ch not in keys:
         return ch
-    if link and not link.fresh():
-        curses.flushinp()
-        return ''
     if not hasattr(win, 'nodelay'):
-        return ch
+        return ch if not link or link.fresh() else ''
     # Coalesce auto-repeat instead of playing an old burst back one frame
     # at a time. Stop/exit have priority over any pending direction.
     win.nodelay(True)
@@ -47,14 +92,19 @@ def latest_key(win, ch, keys, link):
         for _ in range(64):
             k = win.getch()
             if k < 0:
-                return ch
+                break
             ch = chr(k).lower() if k < 128 else ''
             if ch not in keys:
                 return ch
-        curses.flushinp()
-        return ''
+        else:
+            curses.flushinp()
+            return ''
     finally:
         win.timeout(100)
+    if link and not link.fresh():
+        curses.flushinp()
+        return ''
+    return ch
 
 
 def bounded(value, limit):
@@ -162,6 +212,7 @@ class Feedback(object):
         if stamp > self.log_until:
             return
         record = dict(t=stamp, key=self.key, command=self.sent, pose=self.pose,
+                      input_state=getattr(self, 'input_state', None),
                       errors=self.errors, diag=line)
         try:
             if not os.path.isdir(folder):
@@ -215,6 +266,8 @@ def run(win):
     # Integer steps avoid drift when adjusting the setpoint repeatedly.
     linear_steps, yaw_steps = 10, 16
     assist = LineAssist()
+    last_draw = None
+    last_key = None
 
     # ROS base_link axes. The serial bridge alone handles STM32 polarity.
     keys = dict(w=(1,0,0),s=(-1,0,0),a=(0,1,0),d=(0,-1,0),
@@ -222,7 +275,12 @@ def run(win):
     while not rospy.is_shutdown():
         k=win.getch()
         ch=chr(k).lower() if 0<=k<128 else ''
+        direction = ch in keys
         ch = latest_key(win, ch, keys, link)
+        stamp = link.confirmed if link else None
+        feedback.input_state = dict(t=time.time(), timeout=k < 0,
+            dropped=direction and not ch,
+            x11_ms=None if stamp is None else round(1000*(clock()-stamp), 1))
         if ch=='x': break
         if ch==' ' and hasattr(curses,'flushinp'):
             curses.flushinp()
@@ -244,6 +302,11 @@ def run(win):
         feedback.sent, feedback.errors = sent, assist.errors
         feedback.key = ch if ch in keys else '-'
         pub.publish(m)
+        # Keep terminal output small on the same SSH transport as RViz.
+        now = clock()
+        if ch == last_key and last_draw is not None and 0 <= now-last_draw < .15:
+            continue
+        last_key, last_draw = ch, now
         win.addstr(2,0,"%.2f m/s  %.1f rad/s   key: %s   "%(speed,yaw,ch or '-'))
         rows, cols = win.getmaxyx()
         if rows >= 6 and cols >= 2:
@@ -257,13 +320,12 @@ def run(win):
                 line = 'Yaw %+.1f deg   Cross %+.1f cm   Turn %+.2f rad/s' % (
                     math.degrees(assist.errors[0]),100.*assist.errors[1],sent[2])
             win.addstr(5, 0, line[:cols-1].ljust(cols-1))
-        time.sleep(.03)
 
 rospy.init_node('omni_keyboard',disable_signals=True)
 feedback = Feedback()
 sub = rospy.Subscriber('/chassis/diag', String, feedback.update, queue_size=10)
 odom_sub = rospy.Subscriber('/odom', Odometry, feedback.odometry, queue_size=1)
-pub=rospy.Publisher('/cmd_vel',Twist,queue_size=1)
+pub=rospy.Publisher('/cmd_vel',Twist,queue_size=1,tcp_nodelay=True)
 link = None
 try:
     if os.environ.get('OMNI_MAPPING_X11') == '1':
