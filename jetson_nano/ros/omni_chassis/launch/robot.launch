@@ -1,6 +1,7 @@
 <launch>
   <arg name="mode" default="mapping"/>
   <arg name="map" default=""/>
+  <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
   <node pkg="omni_chassis" type="chassis_node.py" name="chassis" required="true" output="screen">
     <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
   </node>
@@ -62,5 +63,11 @@
   </group>
   <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen">
     <rosparam file="$(find omni_chassis)/config/nav.yaml"/>
+    <param name="DWAPlannerROS/max_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_x"/>
+    <param name="DWAPlannerROS/min_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; min_vel_x"/>
+    <param name="DWAPlannerROS/max_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_y"/>
+    <param name="DWAPlannerROS/min_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; min_vel_y"/>
+    <param name="DWAPlannerROS/max_vel_trans" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_trans"/>
+    <param name="DWAPlannerROS/max_vel_theta" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_theta"/>
   </node>
 </launch>

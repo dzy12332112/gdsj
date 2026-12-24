@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # coding: utf-8
-# ROS1，串口设备由 ~port 指定。关闭前需主动发送零速，断联保持最后的速度。
+# ROS1，串口设备由 ~port 指定。退出时主动发送零速，full1 固件还会在 450 ms 指令超时后清零。
 import re
 import math
 import threading
@@ -10,6 +10,30 @@ import serial
 from std_msgs.msg import String
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+
+
+def finite(value):
+    # ROS Melodic also runs on Python 2.7.
+    return not (math.isnan(value) or math.isinf(value))
+
+
+def velocity_frame(v):
+    # Keep the existing fixed-point format and the MCU's nine digits per field.
+    fields = []
+    for a in v:
+        if not finite(a):
+            raise ValueError("non-finite command")
+        field = '%.5f' % a
+        if len(field.lstrip('-').replace('.', '')) > 9:
+            # Use shorter fractional precision only for wider integer fields.
+            places = 9 - len(field.lstrip('-').split('.')[0])
+            if places < 0:
+                raise ValueError("command does not fit V frame")
+            field = '%.*f' % (places, a)
+            if len(field.lstrip('-').replace('.', '')) > 9:
+                raise ValueError("command rounded outside V frame")
+        fields.append(field)
+    return ('V,' + ','.join(fields) + '\n').encode('ascii')
 
 
 class Bridge:
@@ -28,11 +52,14 @@ class Bridge:
 
     def command(self, msg):
         v = (msg.linear.x, msg.linear.y, msg.angular.z)
-        if not all(abs(a) <= 100 for a in v):
-            return
+        try:
+            frame = velocity_frame(v)
+        except ValueError as exc:
+            frame = b'V,0,0,0\n'
+            rospy.logwarn_throttle(1.0, 'Sending zero command: %s' % exc)
         with self.lock:
             if self.port.is_open and self.control_ready:
-                self.port.write(('V,%.5f,%.5f,%.5f\n' % v).encode('ascii'))
+                self.port.write(frame)
 
     def feedback(self, line):
         if line.startswith(b'D,') and line.endswith(b'\n'):
@@ -58,7 +85,7 @@ class Bridge:
             vx, vy, wz = map(float, line[2:].split(b','))
         except ValueError:
             return
-        if not all(abs(a) < 100 for a in (vx, vy, wz)):
+        if not all(finite(a) for a in (vx, vy, wz)):
             return
         now = rospy.Time.now()
         dt = (now - self.last).to_sec() if self.last is not None else 0
@@ -90,7 +117,7 @@ class Bridge:
     def run(self):
         try:
             while not rospy.is_shutdown():
-                self.feedback(self.port.readline(384))
+                self.feedback(self.port.readline(640))
         finally:
             with self.lock:
                 try:

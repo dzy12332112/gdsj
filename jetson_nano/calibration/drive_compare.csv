@@ -1,0 +1,5 @@
+motor,file,active_frames,ccr_permille,tail4_mean_rpm,sampled_peak_abs_rpm,firmware_peak_rpm
+1,lift_batch_v1/lift_frames.csv,7,81,232.775,242.5,
+1,m1_air_20261223_173546.csv,8,81,0.0,0.8,0.8
+2,lift_batch_v1/lift_frames.csv,8,81,259.475,266.3,
+2,compare_20261223_173848.csv,8,81,0.0,8.0,43.3

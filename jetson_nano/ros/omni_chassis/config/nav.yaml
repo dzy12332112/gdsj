@@ -3,14 +3,11 @@ controller_frequency: 10.0
 planner_frequency: 1.0
 recovery_behavior_enabled: false
 DWAPlannerROS:
-  max_vel_x: 0.32
-  min_vel_x: -0.32
-  max_vel_y: 0.32
-  min_vel_y: -0.32
-  max_vel_trans: 0.35
-  min_vel_trans: 0.04
-  max_vel_theta: 1.0
-  min_vel_theta: 0.15
+  # robot.launch 从本机 DWAPlannerConfig 读取正负速度边界。
+  # 保持动态窗口，由里程计、加速度和碰撞检查决定可采样速度。
+  use_dwa: true
+  min_vel_trans: 0.0
+  min_vel_theta: 0.0
   acc_lim_x: 0.6
   acc_lim_y: 0.6
   acc_lim_trans: 0.6

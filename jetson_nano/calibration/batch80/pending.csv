@@ -1,0 +1,212 @@
+id,reason
+p600_m1_-325,speed collapsed at constant PWM M1
+p400_m1_+350,speed collapsed at constant PWM M1
+p400_m1_-350,speed collapsed at constant PWM M1
+p600_m1_+350,speed collapsed at constant PWM M1
+p600_m1_-350,speed collapsed at constant PWM M1
+p400_m1_+375,speed collapsed at constant PWM M1
+p400_m1_-375,speed collapsed at constant PWM M1
+p600_m1_+375,speed collapsed at constant PWM M1
+p600_m1_-375,speed collapsed at constant PWM M1
+p400_m1_+400,speed collapsed at constant PWM M1
+p400_m1_-400,speed collapsed at constant PWM M1
+p400_m2_-400,not completed
+p400_m3_-400,not completed
+p600_m1_+400,speed collapsed at constant PWM M1
+p600_m2_+400,not completed
+p600_m3_+400,not completed
+p600_m1_-400,speed collapsed at constant PWM M1
+p600_m2_-400,not completed
+p600_m3_-400,not completed
+p400_m1_+425,speed collapsed at constant PWM M1
+p400_m2_+425,not completed
+p400_m3_+425,not completed
+p400_m1_-425,speed collapsed at constant PWM M1
+p400_m2_-425,not completed
+p400_m3_-425,not completed
+p600_m1_+425,speed collapsed at constant PWM M1
+p600_m2_+425,not completed
+p600_m3_+425,not completed
+p600_m1_-425,speed collapsed at constant PWM M1
+p600_m2_-425,not completed
+p600_m3_-425,not completed
+p400_m1_+450,speed collapsed at constant PWM M1
+p400_m2_+450,not completed
+p400_m3_+450,not completed
+p400_m1_-450,speed collapsed at constant PWM M1
+p400_m2_-450,not completed
+p400_m3_-450,not completed
+p600_m1_+450,speed collapsed at constant PWM M1
+p600_m2_+450,not completed
+p600_m3_+450,not completed
+p600_m1_-450,speed collapsed at constant PWM M1
+p600_m2_-450,not completed
+p600_m3_-450,not completed
+p400_m1_+475,speed collapsed at constant PWM M1
+p400_m2_+475,not completed
+p400_m3_+475,not completed
+p400_m1_-475,speed collapsed at constant PWM M1
+p400_m2_-475,not completed
+p400_m3_-475,not completed
+p600_m1_+475,speed collapsed at constant PWM M1
+p600_m2_+475,not completed
+p600_m3_+475,not completed
+p600_m1_-475,speed collapsed at constant PWM M1
+p600_m2_-475,not completed
+p600_m3_-475,not completed
+p400_m1_+500,speed collapsed at constant PWM M1
+p400_m2_+500,not completed
+p400_m3_+500,not completed
+p400_m1_-500,speed collapsed at constant PWM M1
+p400_m2_-500,not completed
+p400_m3_-500,not completed
+p600_m1_+500,speed collapsed at constant PWM M1
+p600_m2_+500,not completed
+p600_m3_+500,not completed
+p600_m1_-500,speed collapsed at constant PWM M1
+p600_m2_-500,not completed
+p600_m3_-500,not completed
+p400_m1_+525,speed collapsed at constant PWM M1
+p400_m2_+525,not completed
+p400_m3_+525,not completed
+p400_m1_-525,speed collapsed at constant PWM M1
+p400_m2_-525,not completed
+p400_m3_-525,not completed
+p600_m1_+525,speed collapsed at constant PWM M1
+p600_m2_+525,not completed
+p600_m3_+525,not completed
+p600_m1_-525,speed collapsed at constant PWM M1
+p600_m2_-525,not completed
+p600_m3_-525,not completed
+p400_m1_+550,speed collapsed at constant PWM M1
+p400_m2_+550,not completed
+p400_m3_+550,not completed
+p400_m1_-550,speed collapsed at constant PWM M1
+p400_m2_-550,not completed
+p400_m3_-550,not completed
+p600_m1_+550,speed collapsed at constant PWM M1
+p600_m2_+550,not completed
+p600_m3_+550,not completed
+p600_m1_-550,speed collapsed at constant PWM M1
+p600_m2_-550,not completed
+p600_m3_-550,not completed
+p400_m1_+575,speed collapsed at constant PWM M1
+p400_m2_+575,not completed
+p400_m3_+575,not completed
+p400_m1_-575,speed collapsed at constant PWM M1
+p400_m2_-575,not completed
+p400_m3_-575,not completed
+p600_m1_+575,speed collapsed at constant PWM M1
+p600_m2_+575,not completed
+p600_m3_+575,not completed
+p600_m1_-575,speed collapsed at constant PWM M1
+p600_m2_-575,not completed
+p600_m3_-575,not completed
+p400_m1_+600,speed collapsed at constant PWM M1
+p400_m2_+600,not completed
+p400_m3_+600,not completed
+p400_m1_-600,speed collapsed at constant PWM M1
+p400_m2_-600,not completed
+p400_m3_-600,not completed
+p600_m1_+600,speed collapsed at constant PWM M1
+p600_m2_+600,not completed
+p600_m3_+600,not completed
+p600_m1_-600,speed collapsed at constant PWM M1
+p600_m2_-600,not completed
+p600_m3_-600,not completed
+p400_m1_+625,speed collapsed at constant PWM M1
+p400_m2_+625,not completed
+p400_m3_+625,not completed
+p400_m1_-625,speed collapsed at constant PWM M1
+p400_m2_-625,not completed
+p400_m3_-625,not completed
+p600_m1_+625,speed collapsed at constant PWM M1
+p600_m2_+625,not completed
+p600_m3_+625,not completed
+p600_m1_-625,speed collapsed at constant PWM M1
+p600_m2_-625,not completed
+p600_m3_-625,not completed
+p400_m1_+650,speed collapsed at constant PWM M1
+p400_m2_+650,not completed
+p400_m3_+650,not completed
+p400_m1_-650,speed collapsed at constant PWM M1
+p400_m2_-650,not completed
+p400_m3_-650,not completed
+p600_m1_+650,speed collapsed at constant PWM M1
+p600_m2_+650,not completed
+p600_m3_+650,not completed
+p600_m1_-650,speed collapsed at constant PWM M1
+p600_m2_-650,not completed
+p600_m3_-650,not completed
+p400_m1_+675,speed collapsed at constant PWM M1
+p400_m2_+675,not completed
+p400_m3_+675,not completed
+p400_m1_-675,speed collapsed at constant PWM M1
+p400_m2_-675,not completed
+p400_m3_-675,not completed
+p600_m1_+675,speed collapsed at constant PWM M1
+p600_m2_+675,not completed
+p600_m3_+675,not completed
+p600_m1_-675,speed collapsed at constant PWM M1
+p600_m2_-675,not completed
+p600_m3_-675,not completed
+p400_m1_+700,speed collapsed at constant PWM M1
+p400_m2_+700,not completed
+p400_m3_+700,not completed
+p400_m1_-700,speed collapsed at constant PWM M1
+p400_m2_-700,not completed
+p400_m3_-700,not completed
+p600_m1_+700,speed collapsed at constant PWM M1
+p600_m2_+700,not completed
+p600_m3_+700,not completed
+p600_m1_-700,speed collapsed at constant PWM M1
+p600_m2_-700,not completed
+p600_m3_-700,not completed
+p400_m1_+725,speed collapsed at constant PWM M1
+p400_m2_+725,not completed
+p400_m3_+725,not completed
+p400_m1_-725,speed collapsed at constant PWM M1
+p400_m2_-725,not completed
+p400_m3_-725,not completed
+p600_m1_+725,speed collapsed at constant PWM M1
+p600_m2_+725,not completed
+p600_m3_+725,not completed
+p600_m1_-725,speed collapsed at constant PWM M1
+p600_m2_-725,not completed
+p600_m3_-725,not completed
+p400_m1_+750,speed collapsed at constant PWM M1
+p400_m2_+750,not completed
+p400_m3_+750,not completed
+p400_m1_-750,speed collapsed at constant PWM M1
+p400_m2_-750,not completed
+p400_m3_-750,not completed
+p600_m1_+750,speed collapsed at constant PWM M1
+p600_m2_+750,not completed
+p600_m3_+750,not completed
+p600_m1_-750,speed collapsed at constant PWM M1
+p600_m2_-750,not completed
+p600_m3_-750,not completed
+p400_m1_+775,speed collapsed at constant PWM M1
+p400_m2_+775,not completed
+p400_m3_+775,not completed
+p400_m1_-775,speed collapsed at constant PWM M1
+p400_m2_-775,not completed
+p400_m3_-775,not completed
+p600_m1_+775,speed collapsed at constant PWM M1
+p600_m2_+775,not completed
+p600_m3_+775,not completed
+p600_m1_-775,speed collapsed at constant PWM M1
+p600_m2_-775,not completed
+p600_m3_-775,not completed
+p400_m1_+800,speed collapsed at constant PWM M1
+p400_m2_+800,not completed
+p400_m3_+800,not completed
+p400_m1_-800,speed collapsed at constant PWM M1
+p400_m2_-800,not completed
+p400_m3_-800,not completed
+p600_m1_+800,speed collapsed at constant PWM M1
+p600_m2_+800,not completed
+p600_m3_+800,not completed
+p600_m1_-800,speed collapsed at constant PWM M1
+p600_m2_-800,not completed
+p600_m3_-800,not completed

@@ -18,6 +18,9 @@ static volatile uint16_t last[3];
 static volatile uint32_t total[3];
 static volatile uint8_t positive[3];
 static uint32_t previous[3],last_us;
+static uint32_t m1_pulses;
+static uint16_t m1_last;
+uint32_t Encoder_M1Pulses(void){return m1_pulses;}
 
 // 定时器只向上计数。方向变化时先结算旧方向，周期读取时也结算一次。
 static void collect(unsigned i){
@@ -97,6 +100,9 @@ float Encoder_Sample(float rpm[3],int32_t delta[3]){
   collect(i);
   snapshot[i]=total[i];
  }
+ // Same TIM2 sample, before applying direction. One wrap per 10 ms is sufficient.
+ m1_pulses+=(uint16_t)(last[0]-m1_last);
+ m1_last=last[0];
  __set_PRIMASK(mask);
  uint32_t us=now-last_us;
  last_us=now;

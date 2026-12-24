@@ -80,7 +80,7 @@ try {
   if($code -ne 0){throw "CubeProgrammer 返回 $code。请看上方原始错误和 MDK-ARM\uart_flash.log"}
   $result=Get-Content "$mdk\uart_flash.log" -Raw
   if(!$result -or $result -notmatch 'verified successfully|verification successful|verification.*success|verify.*success' -or $result -match 'Error:'){throw '未确认校验成功，请检查 uart_flash.log，暂勿启动。'}
-  Write-Host '写入和校验成功。请恢复 BOOT0=0，保持车轮架空，按 RESET 运行。上电 2 秒后三轮同时正转 3 秒！' -ForegroundColor Green
+  Write-Host '写入和校验成功。请恢复 BOOT0=0，保持车轮架空，按 RESET 运行。full1 默认上电静止，请确认无外部运动指令并核对 fw=full1。' -ForegroundColor Green
   exit 0
 } catch {
   Write-Host $_.Exception.Message -ForegroundColor Red

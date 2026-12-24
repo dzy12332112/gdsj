@@ -3,6 +3,7 @@
 #include "serial.h"
 #include "chassis.h"
 #include "mpu6050.h"
+#include "battery.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -160,15 +161,29 @@ static int number(const char **src,char end,float *val){
  if(!digits||*p!=end) return 0;
  *val=(neg?-x:x)/scale;
  *src=p+1;
- return fabsf(*val)<=100.f;
+ return isfinite(*val);
 }
 static int parse(const char *s,Twist *v){
  if(s[0]!='V'||s[1]!=',') return 0;
  s+=2;
- if(!number(&s,',',&v->x)||!number(&s,',',&v->y)||!number(&s,0,&v->w)) return 0;
- float speed=sqrtf(v->x*v->x+v->y*v->y);
- if(speed>MAX_V){v->x*=MAX_V/speed;v->y*=MAX_V/speed;}
- v->w=fminf(MAX_W,fmaxf(-MAX_W,v->w));
+ return number(&s,',',&v->x) && number(&s,',',&v->y) && number(&s,0,&v->w);
+}
+// 保留旧帧宽度。只有 100% 和 1000‰ 允许多占一位。
+// 逐字节校验，避免截断或把错误后缀当作满量程命令。
+static int read_duty(const char *s,unsigned width,unsigned *duty){
+ unsigned value=0,full=1;
+ for(unsigned i=0;i<width;i++){
+  if(s[i]<'0' || s[i]>'9') return 0;
+  value=value*10U+(unsigned)(s[i]-'0');
+  full*=10U;
+ }
+ if(s[width]){
+  if(s[width]<'0' || s[width]>'9' || s[width+1]) return 0;
+  value=value*10U+(unsigned)(s[width]-'0');
+  if(value!=full) return 0;
+ }
+ if(!value) return 0;
+ *duty=value;
  return 1;
 }
 static void receive(void){
@@ -190,11 +205,25 @@ static void receive(void){
    if(len && line[len-1]=='\r') len--;
    line[len]=0;
    Twist v;
-   if(!drop && len==8 && !memcmp(line,"TEST,FWD",8)) Chassis_WireTest(1);
-   else if(!drop && len==8 && !memcmp(line,"TEST,REV",8)) Chassis_WireTest(-1);
-   else if(!drop && len==8 && !memcmp(line,"CAL,",4) && line[5]==',' &&
-           line[6]>='0' && line[6]<='9' && line[7]>='0' && line[7]<='9'){
-    Chassis_GroundTest(line[4],10U*(line[6]-'0')+(line[7]-'0'));
+   unsigned duty;
+   if(!drop && (len==8 || len==11 || len==12) &&
+      (!memcmp(line,"TEST,FWD",8) || !memcmp(line,"TEST,REV",8)) &&
+      (len==8 || (line[8]==',' && read_duty(line+9,2,&duty)))){
+    Chassis_WireTest(line[5]=='F' ? 1 : -1,len==8 ? WIRE_TEST_DEFAULT_PERCENT : duty);
+   }
+   else if(!drop && len==8 && (!memcmp(line,"M1A,",4) || !memcmp(line,"M1B,",4)) &&
+           (line[4]=='+' || line[4]=='-') && read_duty(line+5,3,&duty) &&
+           (duty==250 || duty==350)){
+    Chassis_M1Test(line[4]=='-' ? -(int)duty : (int)duty,line[2]=='B');
+   }
+   else if(!drop && (len==11 || len==12) && (!memcmp(line,"LIFT,",5) || !memcmp(line,"L600,",5)) &&
+           line[5]>='1' && line[5]<='3' && line[6]==',' &&
+           (line[7]=='+' || line[7]=='-') && read_duty(line+8,3,&duty)){
+    Chassis_LiftedTest(line[5]-'1',line[7]=='-' ? -(int)duty : (int)duty,line[1]=='6');
+   }
+   else if(!drop && (len==8 || len==9) && !memcmp(line,"CAL,",4) && line[5]==',' &&
+           strchr("FBLRAC",line[4]) && read_duty(line+6,2,&duty)){
+    Chassis_GroundTest(line[4],duty);
    }
    else if(!drop && parse(line,&v)){
     Chassis_Command(v);
@@ -229,7 +258,13 @@ static void bench_tx(UART_HandleTypeDef *uart,unsigned port,const Report *r,uint
 }
 
 void Serial_Task(void){
- static char odom[384],debug[320];
+ static char odom[640],debug[320];
+ // 主循环异步观察 PE9/11/14 的电平。仅证明采样到过高或低，不测量驱动端电压。
+ static unsigned high,low;
+ uint32_t pe=GPIOE->IDR;
+ unsigned pins=((pe>>9)&1U)|((pe>>10)&2U)|((pe>>12)&4U);
+ high|=pins;
+ low|=(~pins)&7U;
  receive();
  uint32_t now=HAL_GetTick();
  if(now-sent<50U) return;
@@ -245,14 +280,21 @@ void Serial_Task(void){
   // O 帧协议不变。另起一行上报控制器实际写入的占空比和编码器增量。
   if(n<=0 || n>=(int)sizeof odom) return;
   int used=snprintf(odom+n,sizeof odom-n,
-    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=%u,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,dirtest=%u,gcal=2,ccr=%d/%d/%d",
+    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=%u,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=1,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%u,dirtest=%u,gcal=2,ccr=%d/%d/%d",
     (unsigned long)rx_bytes,(unsigned long)accepted,(unsigned long)rejected,
     (unsigned long)rx_errors,(unsigned long)last_error,(unsigned long)overruns,
     (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,r.fault,
     MPU6050_Diag(r.imu),MPU6050_ProbeCount(),MPU6050_Id(0),MPU6050_Id(1),
     MPU6050_BusError(0),MPU6050_BusError(1),
     (unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_6),(unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_7),
-    MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)now,(unsigned)WIRE_TEST_ONLY,r.ccr[0],r.ccr[1],r.ccr[2]);
+    MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)now,
+    r.pulse_peak[0],r.pulse_peak[1],r.pulse_peak[2],Battery_PinMillivolts(),high,low,
+    (unsigned long)r.sample_us,(unsigned long)r.total[0],(unsigned long)r.total[1],(unsigned long)r.total[2],
+    (unsigned)VELOCITY_TIMEOUT_MS,r.expired,(unsigned)WIRE_TEST_ONLY,r.ccr[0],r.ccr[1],r.ccr[2]);
+  high=low=0;
+  if(used<=0 || used>=(int)sizeof odom-n) return;
+  n+=used;
+  used=snprintf(odom+n,sizeof odom-n,",m1raw=%lu",(unsigned long)r.m1_pulses);
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
   for(int i=0;i<3;i++){

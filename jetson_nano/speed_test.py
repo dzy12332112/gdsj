@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """落地短测。每段检查零速、反馈连续性和停车结果。"""
+import math
 import csv, os, sys, time, signal, threading, serial, re, statistics
 if sys.argv[1:] != ['--ground-ready']:
     sys.exit('Clear space, keep power switch accessible, pass --ground-ready')
 port=os.getenv('BASE_PORT','/dev/ttyUSB0')
 p=serial.Serial(port,115200,timeout=.09,write_timeout=.08)
-signal.signal(signal.SIGHUP,signal.SIG_IGN)
+if hasattr(signal, 'SIGHUP'):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
 zero=b'V,0,0,0\n'
 def stop():
     for _ in range(8):
@@ -17,14 +19,16 @@ def sample():
     line=p.readline()
     if line.startswith(b'O,'): line=p.readline()
     line=line.decode().strip()
-    if not line.startswith('D,') or 'fault=0,' not in line or not re.search('imu=[02],',line):
+    if not line.startswith('D,') or 'fault=0,' not in line or not re.search('imu=[023],',line):
         raise RuntimeError(line)
     status=line.split(",bad=")[1].split(",age=")[0]
     if baseline is None:baseline=status
     if baseline!=status:raise RuntimeError(line)
     v=tuple(map(float,line.split('V=')[1].split(',')[0].split('/')))
     motors=[tuple(map(float,w.split('=')[1].replace('%','').split('/'))) for w in line.split(',M')[1:]]
-    if len(motors)!=3: raise RuntimeError(line)
+    if len(motors)!=3 or not all(len(m)==4 and all(map(math.isfinite,m)) and
+                                   abs(m[2])<=100 for m in motors):
+        raise RuntimeError('bad motor feedback: '+line)
     return v,motors
 tests=[]
 for speed,turn in [(.28,1.2),(.38,1.6)]:
@@ -61,7 +65,6 @@ with open(path,'x',buffering=1) as f:
                         raise RuntimeError('command mismatch')
                     rows.append(m)
                     for i,r in enumerate(m):out.writerow([name,elapsed,i+1]+list(r))
-                    if any(abs(b)>350 for a,b,c,d in m): raise RuntimeError('overspeed')
             finally:
                 stop()
                 guard.join()

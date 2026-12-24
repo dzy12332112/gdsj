@@ -1,0 +1,24 @@
+id,reason
+p400_m2_-675,speed collapsed at constant PWM M2
+p600_m2_+675,speed collapsed at constant PWM M2
+p600_m2_-675,speed collapsed at constant PWM M2
+p400_m2_+700,speed collapsed at constant PWM M2
+p400_m2_-700,speed collapsed at constant PWM M2
+p600_m2_+700,speed collapsed at constant PWM M2
+p600_m2_-700,speed collapsed at constant PWM M2
+p400_m2_+725,speed collapsed at constant PWM M2
+p400_m2_-725,speed collapsed at constant PWM M2
+p600_m2_+725,speed collapsed at constant PWM M2
+p600_m2_-725,speed collapsed at constant PWM M2
+p400_m2_+750,speed collapsed at constant PWM M2
+p400_m2_-750,speed collapsed at constant PWM M2
+p600_m2_+750,speed collapsed at constant PWM M2
+p600_m2_-750,speed collapsed at constant PWM M2
+p400_m2_+775,speed collapsed at constant PWM M2
+p400_m2_-775,speed collapsed at constant PWM M2
+p600_m2_+775,speed collapsed at constant PWM M2
+p600_m2_-775,speed collapsed at constant PWM M2
+p400_m2_+800,speed collapsed at constant PWM M2
+p400_m2_-800,speed collapsed at constant PWM M2
+p600_m2_+800,speed collapsed at constant PWM M2
+p600_m2_-800,speed collapsed at constant PWM M2

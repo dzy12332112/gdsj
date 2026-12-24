@@ -24,7 +24,7 @@ void Motor_Init(void){
 float Motor_Set(unsigned i,float duty){
  static const int sign[3]=MOTOR_SIGNS;
  if(i>=3) return 0;
- const float cap=PWM_BENCH_TEST ? BENCH_CAP : MAX_DUTY;
+ const float cap=PWM_FULL;
  if(!isfinite(duty)) duty=0;
  duty=fminf(cap,fmaxf(-cap,duty*sign[i]));
  int dir=(duty>0)-(duty<0);

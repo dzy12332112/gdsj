@@ -10,6 +10,8 @@ static uint8_t frame[8][128];
 static uint16_t addr;
 static uint32_t filtered;
 static uint8_t valid;
+static int pin_mv=-1;
+int Battery_PinMillivolts(void){return pin_mv;}
 
 // 5x7 字符按列存放，电压和百分比放大显示。
 static void label(int x,int y,const char *s,int scale){
@@ -73,8 +75,10 @@ void Battery_Task(void){
  uint32_t now=HAL_GetTick();
  if(now-sample>=20U){
   sample=now;
+  pin_mv=-1;
   if(HAL_ADC_Start(&hadc1)==HAL_OK && HAL_ADC_PollForConversion(&hadc1,1)==HAL_OK){
    uint32_t raw=HAL_ADC_GetValue(&hadc1);
+   pin_mv=(int)((raw*BAT_VREF_MV+2047U)/4095U);
    if(raw>0 && raw<4095){
     // 16倍定点滤波，减小电机噪声引起的跳动。
     filtered=valid?filtered-(filtered+8U)/16U+raw:raw*16U;
