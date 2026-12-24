@@ -73,9 +73,11 @@ static void test_tracking(void){
   // A 10 Hz planner must not restart the ramp on each update.
   for(int j=0;j<3;j++){send_frame(straight);advance(100);}
   assert(fabsf(targets(Chassis_Report()).x-.5f*d)<.001f);
+  send_frame(straight);
   gyro=.3f*d;
   Twist u=targets(advance(100));
   assert(u.w*d<-.16f && u.y>0.f);
+  send_frame(straight);
   gyro=0;
   u=targets(advance(100));
   assert(u.w*d<-.08f);
@@ -87,8 +89,12 @@ static void test_tracking(void){
   send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
   u=targets(advance(10));
   assert(u.w*d>0 && fabsf(u.x/u.y-.11f)<.001f);
-  u=targets(advance(400));
+  for(int n=0;n<4;n++){
+   send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
+   u=targets(advance(100));
+  }
   assert(fabsf(u.w)<.001f && fabsf(hypotf(u.x,u.y)-.5f)<.001f);
+  send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
   gyro=d*.55f;
   u=targets(advance(100));
   assert(u.w*d<0);
@@ -99,6 +105,28 @@ static void test_tracking(void){
   assert(fabsf(targets(advance(50)).w+1.6f)<.001f);
   stop();
   gyro=0;
+ }
+ // Same-direction packet gaps must not redefine the initial heading.
+ // All zero ticks, including those with rotation, must remain unpowered.
+ for(int hold=30;hold<=630;hold+=300){
+  send_frame("V,0.5,0,0\n");
+  for(int n=0;n<3;n++){send_frame("V,0.5,0,0\n");advance(100);}
+  send_frame("V,0.5,0,0\n");
+  gyro=.4f;
+  advance(100);
+  send_frame("V,0,0,0\n");
+  for(int n=0;n<hold;n+=10) off(advance(10));
+  gyro=0;
+  send_frame("V,0.5,0,0\n");
+  Twist resumed=targets(advance(10));
+  if(hold<550) assert(resumed.w<-.1f);
+  else assert(fabsf(resumed.w)<.001f);
+  if(hold==30) assert(resumed.x>.49f);
+  else assert(resumed.x<=.201f);
+  stop();
+  send_frame("V,-0.5,0,0\n");
+  assert(fabsf(targets(advance(10)).w)<.001f);
+  stop();
  }
  // Moving input with zero command must not trigger yaw correction.
  // Sample two distinct 10 ms readings between UART updates.
@@ -413,10 +441,65 @@ static void test_loops(void){
   assert(Motor_Set(i,NAN)==0);
  }
 }
+// Deterministic host-only perturbation. The test motor model is not a
+// calibration of the actual load. No hardware or serial port is opened.
+static int sweep(void){
+ const float pi=3.14159265f;
+ const float speeds[]={.05f,.10f,.15f,.20f,.24f,.30f,.40f,.50f,.65f,.80f,1.f,1.2f};
+ const float tau[3]={.07f,.12f,.09f},drive[3]={1480.f,1300.f,1580.f};
+ imu=IMU_OK;
+ puts("speed_mps,angle_deg,x_m,y_m,along_m,cross_cm,yaw_deg,peak_pwm,watchdog_ms");
+ for(unsigned i=0;i<sizeof speeds/sizeof speeds[0];i++){
+  uint32_t seed=20261224U;
+  for(int deg=0;deg<=360;){
+   int gap=1+(int)((seed=1664525U*seed+1013904223U)>>16)%5;
+   if(deg%45+gap>45) gap=45-deg%45;
+   float a=deg*pi/180.f,c=cosf(a),s=sinf(a);
+   float h=0,x=0,y=0,peak=0;
+   char frame[64];
+   snprintf(frame,sizeof frame,"V,%.5f,%.5f,0\n",-speeds[i]*c,-speeds[i]*s);
+   gyro=0;
+   memset(simulated,0,sizeof simulated);
+   stop();off(advance(600));
+   for(int j=0;j<120;j++){
+    if(j%10==0)send_frame(frame);
+    Report r=advance(10);
+    for(int m=0;m<3;m++){
+     float u=r.duty[m];
+     assert(isfinite(u) && fabsf(u)<=1.f);
+     peak=fmaxf(peak,fabsf(u));
+     float demand=copysignf(fmaxf(0.f,fabsf(u)-.065f)*drive[m],u);
+     simulated[m]+=(demand-simulated[m])*.01f/tau[m];
+    }
+    float k=6.283185307f*WHEEL_R/60.f;
+    float vx=(simulated[2]-simulated[1])*k/1.73205081f;
+    float vy=(simulated[1]+simulated[2]-2*simulated[0])*k/3.f;
+    // Independent shear and a short yaw disturbance, both synthetic.
+    vx-=.09f*vy;
+    gyro=(simulated[0]+simulated[1]+simulated[2])*k/(3.f*BASE_R);
+    if(j>=25 && j<40)gyro+=.12f;
+    h-=gyro*.01f;
+    x+=.01f*(cosf(h)*vx-sinf(h)*vy);
+    y+=.01f*(sinf(h)*vx+cosf(h)*vy);
+   }
+   // Last frame was at t=1100 ms. Exercise total loss of commands.
+   assert(!Chassis_Expired());
+   advance(90);assert(!Chassis_Expired());
+   off(advance(10));assert(Chassis_Expired());
+   send_frame(frame);off(advance(10));assert(Chassis_Expired());
+   assert(isfinite(x) && isfinite(y) && isfinite(h));
+   printf("%.2f,%d,%.5f,%.5f,%.5f,%.3f,%.3f,%.4f,%u\n",
+          speeds[i],deg,x,y,x*c+y*s,100.f*(y*c-x*s),h*180.f/pi,peak,CMD_TIMEOUT_MS);
+   deg+=gap;
+  }
+ }
+ return 0;
+}
 int main(int argc,char **argv){
  Chassis_Init(); Serial_Init();
  off(advance(2400));
  if(argc==2 && !strcmp(argv[1],"replay")) return replay_tracking();
+ if(argc==2 && !strcmp(argv[1],"sweep")) return sweep();
  if(argc>1 && (!strcmp(argv[1],"m2stall") || !strcmp(argv[1],"m2positive") ||
                 !strcmp(argv[1],"m1low"))){
   int m1=!strcmp(argv[1],"m1low");
@@ -424,23 +507,26 @@ int main(int argc,char **argv){
   int i=m1?0:1;
   send_frame(m1?"V,0,0.031,0.120\n":dir>0?"V,0.027,-0.016,0.120\n":"V,-0.127,-0.127,0\n");
   if(dir<0){simulated[0]=-43;simulated[2]=59;}
-  Report f=advance(300);
+  Report f;
+  for(int n=0;n<3;n++){
+   send_frame(m1?"V,0,0.031,0.120\n":dir>0?"V,0.027,-0.016,0.120\n":"V,-0.127,-0.127,0\n");
+   f=advance(100);
+  }
   assert(dir*f.target[i]>15 && dir*f.target[i]<17);
   assert(fabsf(f.duty[i])<=(i==0?M1_START_CAP:M2_START_CAP));
-  f=advance(10);
-  assert(dir*f.ccr[i]>0);stop();
-  printf("PASS %s low duty stall continued drive\n",argv[1]);return 0;
+  off(advance(100));assert(Chassis_Expired());stop();
+  printf("PASS %s low duty timeout\n",argv[1]);return 0;
  }
  if(argc>1){
   int reverse=!strcmp(argv[1],"reverse");
   send_frame("V,0,1,0\n");
   simulated[0]=reverse?-50:0;
   simulated[1]=simulated[2]=-40;
-  Report f=advance(1000);
-  assert(f.ccr[0]>0);
+  assert(advance(190).ccr[0]>0);
+  off(advance(10));assert(Chassis_Expired());
   send_frame("V,0,2,0\n");
-  assert(advance(10).target[0]>1.9f*f.target[0]);stop();
-  printf("PASS %s continued drive\n",argv[1]);return 0;
+  off(advance(10));stop();
+  printf("PASS %s timeout and stale restart rejected\n",argv[1]);return 0;
  }
  test_side_launch();
  test_tracking();
@@ -457,8 +543,8 @@ int main(int argc,char **argv){
  assert(strstr(telemetry,"V=1.200/-0.800/5.000") && strstr(telemetry,"fw=full1"));
  assert(strstr(telemetry,",ground=2,oledbusy=3,m1raw="));
  assert(strstr(telemetry,",side=1,m2rev=12,"));
- assert(strstr(telemetry,",track=3,"));
- assert(strstr(telemetry,",wd=450/0,hold=1,") && strstr(telemetry,",fault=0,"));
+ assert(strstr(telemetry,",track=5,"));
+ assert(strstr(telemetry,",wd=200/0,hold=0,") && strstr(telemetry,",fault=0,"));
  assert(strstr(telemetry,",lift=0,") && strstr(telemetry,",gcal=3,"));
  assert(strstr(telemetry,",m2raw=4294967291,m2dir=12345678,"));
 #if defined(IMU_FREERTOS)
@@ -474,9 +560,14 @@ int main(int argc,char **argv){
   assert(r.target[i]>5000 && r.duty[i]==1 && r.ccr[i]==1000);
   simulated[i]=450;
  }
- r=advance(430); assert(r.ccr[1]==1000);
- r=advance(10);assert(r.ccr[1]==1000);
- send_frame("V,nan,0,0\n");assert(advance(2000).ccr[1]==1000);
+ r=advance(180);assert(r.ccr[1]==1000);
+ send_frame("V,nan,0,0\n");off(advance(10));
+ assert(Chassis_Expired());
+ off(advance(2000));
+ assert(strstr(telemetry,",wd=200/1,hold=0,"));
+ assert(!Chassis_Command((Twist){1,0,0}));
+ stop();
+ assert(!Chassis_CommandAt((Twist){1,0,0},now_ms-250));
  memset(simulated,0,sizeof simulated);
  stop();
  const char *bad[]={"V,nan,0,0\n","V,0,inf,0\n","V,0,0,1e2\n","V,1,2,3,4\n",

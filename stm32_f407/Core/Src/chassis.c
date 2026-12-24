@@ -11,7 +11,9 @@ static const float to_rpm=60.f/(6.283185307f*WHEEL_R);
 static Report data;
 static Twist area;
 static float elapsed;
-static Twist cmd;
+static volatile Twist cmd;
+static volatile uint32_t last_velocity;
+static volatile int expired;
 static uint32_t start;
 static volatile uint8_t ready,ros,test_done;
 // Only the timed M1 RPM comparison remains. Every output uses PID_Step.
@@ -22,7 +24,7 @@ int Chassis_M1Test(int rpm,int compensated){
  if(rpm!=250 && rpm!=-250 && rpm!=350 && rpm!=-350) return 0;
  int accepted=0;
  __disable_irq();
- if(ready && !m1_target &&
+ if(ready && !expired && !m1_target &&
     !cmd.x && !cmd.y && !cmd.w && !data.duty[0] && !data.duty[1] && !data.duty[2] &&
     fabsf(data.rpm[0])<4 && fabsf(data.rpm[1])<4 && fabsf(data.rpm[2])<4){
   ros=1;
@@ -47,11 +49,27 @@ void Chassis_Init(void){
 }
 // 主循环提交完整帧，避免中断看到半个指令
 int Chassis_Command(Twist v){
+ return Chassis_CommandAt(v,HAL_GetTick());
+}
+int Chassis_Expired(void){return expired;}
+static void check_velocity(uint32_t now){
+ if((cmd.x || cmd.y || cmd.w) && now-last_velocity>=CMD_TIMEOUT_MS){
+  cmd=(Twist){0};
+  expired=1;
+ }
+}
+int Chassis_CommandAt(Twist v,uint32_t received){
+ if(!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.w)) return 0;
  int stop=!v.x && !v.y && !v.w;
  __disable_irq();
- m1_target=0;
- int accepted=stop || ready;
+ uint32_t now=HAL_GetTick();
+ check_velocity(now);
+ int fresh=now-received<CMD_TIMEOUT_MS;
+ int accepted=stop || (ready && fresh && !expired);
  if(accepted){
+  m1_target=0;
+  if(stop && fresh) expired=0;
+  last_velocity=received;
   cmd=v;
   ros=1;
  }
@@ -109,7 +127,10 @@ static Twist point_test(uint32_t now){
 }
 
 static Twist command(uint32_t now){
- if(ros) return cmd;
+ if(ros){
+  check_velocity(now);
+  return cmd;
+ }
  if(BOOT_TEST && !test_done) return point_test(now);
  return (Twist){0,0,0};
 }
@@ -142,8 +163,8 @@ static float lateral_mix(Twist v){
 }
 
 typedef struct {
- float ux,uy,heading,cross,rate,age;
- unsigned gyro;
+ float ux,uy,heading,cross,rate,age,idle,bias;
+ unsigned gyro,straight;
 } Tracking;
 static Tracking track;
 
@@ -153,17 +174,30 @@ static Tracking track;
 static Twist track_twist(Twist v,Twist measured,float dt){
  float speed=sqrtf(v.x*v.x+v.y*v.y);
  float spin=BASE_R*fabsf(v.w);
- if(speed<.05f || spin>=speed || !ros || m1_target || !(dt>0.f && dt<=.05f)){
+ unsigned gyro=data.imu==IMU_OK;
+ // A zero packet ALWAYS removes drive. Preserve only the reference during
+ // keyboard repeat gaps. Track rotation while coasting, never command it.
+ if(!v.x && !v.y && !v.w && ros && !m1_target && track.straight &&
+    gyro && track.gyro && dt>0.f && dt<=.05f && track.idle+dt<.55f){
+  track.idle+=dt;
+  track.heading=clip(track.heading-measured.w*dt,.35f);
+  track.rate=0.f;
+  if(track.idle>.10f) track.age=track.bias=0.f;
+  return v;
+ }
+ // Do not straddle the 0.05 m/s command bin after V-frame rounding.
+ if(speed<=.04f || spin>=speed || !ros || m1_target || !(dt>0.f && dt<=.05f)){
   track=(Tracking){0};
   return v;
  }
  float ux=v.x/speed,uy=v.y/speed;
  float dot=track.ux*ux+track.uy*uy;
- int fresh=dot<.94f;
- unsigned gyro=data.imu==IMU_OK;
+ int fresh=dot<.94f || (track.idle>0.f && (dot<.999f || v.w!=0.f));
  if(fresh) track=(Tracking){0};
+ track.idle=0.f;
+ track.straight=v.w==0.f;
  if(track.gyro!=gyro){
-  track.heading=track.cross=track.rate=0.f;
+  track.heading=track.cross=track.rate=track.bias=0.f;
  }
  track.gyro=gyro;
  track.ux=ux;
@@ -171,10 +205,10 @@ static Twist track_twist(Twist v,Twist measured,float dt){
  // Never lock an old heading over a turn requested by the planner.
  // Curves track angular velocity, not a fixed world-frame orientation.
  if(v.w!=0.f){
-  track.heading=track.cross=0.f;
+  track.heading=track.cross=track.bias=0.f;
   track.age=.35f;
  }else if(gyro && !fresh){
-  track.heading=clip(track.heading-measured.w*dt,.18f);
+  track.heading=clip(track.heading-measured.w*dt,.35f);
   float cs=cosf(track.heading),sn=sinf(track.heading);
   float normal=ux*measured.y-uy*measured.x;
   float along=ux*measured.x+uy*measured.y;
@@ -184,10 +218,19 @@ static Twist track_twist(Twist v,Twist measured,float dt){
  // is continuous above the 0.50 m/s calibration point as well.
  if(track.age<.20f && speed>.20f)
   speed=fminf(speed,.20f+fmaxf(.30f,speed-.20f)*track.age/.20f);
- float side=lateral_mix(v);
+ float blend=fminf(1.f,(speed-.04f)/.009f);
+ float side=lateral_mix(v)*blend;
  float rate_error=gyro ? v.w-measured.w : 0.f;
  track.rate+=dt/(.03f+dt)*(rate_error-track.rate);
- float trim=TRACK_HEADING_KP*track.heading+TRACK_RATE_KP*track.rate;
+ // Learn a bounded yaw bias only during sustained rolling. No integral
+ // growth on launch, a stationary vehicle or a saturated correction.
+ float feedback=TRACK_HEADING_KP*track.heading+TRACK_RATE_KP*track.rate;
+ float authority=fminf(.6f,1.25f*speed);
+ if(gyro && track.straight && track.age>=.25f &&
+    ux*measured.x+uy*measured.y>.35f*speed &&
+    (fabsf(feedback+track.bias)<authority || track.heading*(feedback+track.bias)<0.f))
+  track.bias=clip(track.bias+1.8f*track.heading*dt,.16f);
+ float trim=feedback+track.bias;
  // Lateral launch: bias the two followers until the wheels are rolling.
  if(gyro && side>0.f && uy*track.heading<=.01f && uy*measured.w>=-.05f)
   trim+=uy*side*fminf(.18f,.45f*speed)*fmaxf(0.f,1.f-track.age/.35f);
@@ -195,9 +238,9 @@ static Twist track_twist(Twist v,Twist measured,float dt){
   // No command angle reversal or abrupt correction on a programmed arc.
   trim=clip(trim,.4f*fabsf(v.w))*(1.f-spin/speed);
  }
- v.w+=clip(trim,fminf(.6f,1.25f*speed));
+ v.w+=blend*clip(trim,authority);
  float cross=clip(-TRACK_CROSS_KP*track.cross,fminf(.05f,.13f*speed));
- float steer=clip(atan2f(cross,speed)-track.heading,.16f)-atanf(side*TRACK_SIDE_SHEAR);
+ float steer=blend*clip(atan2f(cross,speed)-track.heading,.16f)-atanf(side*TRACK_SIDE_SHEAR);
  float c=cosf(steer),s=sinf(steer);
  track.age=fminf(.35f,track.age+dt);
  return (Twist){speed*(ux*c-uy*s),speed*(uy*c+ux*s),v.w};
@@ -264,6 +307,7 @@ void Chassis_Tick(void){
   if(now-m1_start>=600U) m1_target=0;
  }
  Twist v=command(now);
+ if(expired) track=(Tracking){0};
  int moving=(v.x!=0.f || v.y!=0.f || v.w!=0.f);
  int profile=motion_profile(v,moving);
  Twist tracked=track_twist(v,data.actual,dt);
@@ -280,9 +324,19 @@ void Chassis_Tick(void){
   // ROS 给定车体速度，逆运动学给出目标轮速，编码器反馈修正 PWM。
   // During longitudinal motion M1 is nominally stationary. A few RPM
   // from yaw correction must not trigger a loaded launch on each crossing.
-  int trim=i==0 && profile==1 && !v.y && !v.w;
+  float correction=fabsf(v.y)+BASE_R*fabsf(v.w);
+  int trim=i==0 && profile==1 && correction<=fminf(.04f,.08f*fabsf(v.x));
   float duty=PID_StepBalanced(i,data.target[i],data.rpm[i],moving,
                              trim ? M1_LINE_TRIM : profile,dt,side_weight);
+  // M1 was already at 75% while the other two wheels were taking up
+  // slack on a loaded strafe. Reduce the leading wheel, never boost a laggard.
+  if(i==0 && side_weight>0.f && track.age<.35f && data.imu==IMU_OK &&
+     v.y*data.actual.w>0.f){
+   float lead=data.rpm[0]/data.target[0]-
+              .5f*(data.rpm[1]/data.target[1]+data.rpm[2]/data.target[2]);
+   float cut=fminf(.22f,fmaxf(0.f,.65f*(lead-.10f)));
+   duty*=1.f-cut*fminf(1.f,(.35f-track.age)/.10f);
+  }
   data.duty[i]=Motor_Set(i,duty);
   data.ccr[i]=Motor_ReadPermille(i);
  }

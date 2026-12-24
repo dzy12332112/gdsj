@@ -9,8 +9,9 @@ echo 'Check clearance and keep the emergency stop ready.'
 echo 'W/S forward/back   A/D left/right   Q clockwise   E CCW'
 echo 'Z/C diagonals   +/- speed   [/] turn rate'
 echo 'Default 0.50 m/s and 1.6 rad/s'
-echo 'STM32 track=3 or Line assist v2 on legacy firmware'
-echo 'hold=1 firmware keeps last command on disconnect.'
+echo 'Requires STM32 track=5, hold=0 and 200 ms watchdog'
+echo 'After timeout release keys and press SPACE.'
+if [[ -n "$DISPLAY" ]]; then export OMNI_MAPPING_X11=1; fi
 echo 'SPACE stop   X exit driving and save a new map'
 echo 'Press ENTER to enable keys. Type x then ENTER to cancel.'
 while true; do

@@ -48,6 +48,8 @@ class FullRange(unittest.TestCase):
             frames = []
             raw = bridge.Bridge.__new__(bridge.Bridge)
             raw.control_ready = False
+            raw.last_motion = None
+            raw.needs_zero = False
             raw.recovering = False
             raw.lock = threading.Lock()
             raw.port = NS(is_open=True, write=frames.append)
@@ -60,6 +62,9 @@ class FullRange(unittest.TestCase):
             raw.odom_time = bridge.clock()
             raw.feedback(b'D,imu=3,fault=0,wd=450/0\n')
             raw.command(m)
+            self.assertEqual(frames[-1], b'V,0,0,0\n')
+            raw.feedback(b'D,imu=3,fault=0,wd=200/0,hold=0,track=5\n')
+            raw.command(m)
             self.assertEqual(frames[-1], b'V,-1.20000,0.80000,-5.00000\n')
             for attr in ('odom_time','diag_time'):
                 setattr(raw,attr,bridge.clock()-.3)
@@ -71,8 +76,19 @@ class FullRange(unittest.TestCase):
                 raw.feedback(b'D,'+diag+b'\n')
                 raw.command(m)
                 self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.feedback(b'D,imu=0,fault=0,wd=450/0\n')
+            raw.feedback(b'D,imu=0,fault=0,wd=200/0,hold=0,track=5\n')
+            raw.command(m)
+            self.assertEqual(frames[-1], b'V,0,0,0\n')
+            raw.command(twist())
             m.angular.z = -125.
+            raw.command(m)
+            self.assertTrue(frames[-1].endswith(b',125.00000\n'))
+            raw.last_motion -= .17
+            raw.expire_motion()
+            self.assertEqual(frames[-1], b'V,0,0,0\n')
+            raw.command(m)
+            self.assertEqual(frames[-1], b'V,0,0,0\n')
+            raw.command(twist())
             raw.command(m)
             self.assertTrue(frames[-1].endswith(b',125.00000\n'))
             for invalid in (float('nan'), float('inf'), 1e12):
@@ -140,10 +156,12 @@ class FullRange(unittest.TestCase):
             raw.port = NS(is_open=True, write=frames.append)
             raw.control_ready = True
             raw.sub = NS(get_num_connections=lambda: 0)
+            raw.needs_zero = False
+            raw.last_motion = None
             raw.recovering = False
             raw.recovery_done = threading.Event()
             raw.odom_time = bridge.clock()
-            status = b'D,imu=2,fault=5,wd=450/0,ccr=0/0/0,V=0.000/0.000/0.000,ack=1\n'
+            status = b'D,imu=2,fault=5,wd=200/0,hold=0,track=5,ccr=0/0/0,V=0.000/0.000/0.000,ack=1\n'
             for bad in (b'D,fault=5\n', status.replace(b'ack=1',b'ack=0'),
                         status.replace(b'ccr=0',b'ccr=1'), status.replace(b'fault=5',b'fault=0')):
                 raw.feedback(bad)
@@ -219,7 +237,7 @@ class FullRange(unittest.TestCase):
         frames = []
         def subscribe(topic, msg_type, callback, **kw):
             if topic == '/chassis/diag':
-                callback(NS(data='D,track=3,imu=2,fault=0'))
+                callback(NS(data='D,track=5,imu=2,fault=0'))
             elif topic == '/odom':
                 pose = NS(orientation=NS(z=0.,w=1.), position=NS(x=1.,y=0.))
                 callback(NS(header=NS(stamp=NS(to_sec=lambda: 12.)),
@@ -236,7 +254,20 @@ class FullRange(unittest.TestCase):
         self.assertEqual(frames,[(.5,0,0),(0,.5,0),(-.5,0,0),(0,-.5,0),
                                  (0,0,0),(0,0,-1.6),(0,0,1.6),(0,0,0)])
         feedback = ns['feedback']
-        self.assertTrue(feedback.board_tracking)
+        self.assertEqual(feedback.board_tracking,'5')
+        # Long presses remain possible. A stop cannot be buried under repeats.
+        def batch(chars, fresh=True):
+            seq = iter(map(ord,chars))
+            win = NS(getch=lambda: next(seq,-1),nodelay=lambda b: None,timeout=lambda t: None)
+            modules['curses'].flushinp = lambda: None
+            return ns['latest_key'](win,'w','wsad',NS(fresh=lambda: fresh))
+        self.assertEqual(batch('wwww www'),' ')
+        self.assertEqual(batch('wwwx'),'x')
+        self.assertEqual(batch('wwww'),'w')
+        self.assertEqual(batch('wwww',False),'')
+        self.assertEqual(batch('w'*80),'')
+        feedback.update(NS(data='D,track=4,imu=2,fault=0'))
+        self.assertEqual(feedback.board_tracking,'4')
         feedback.update(NS(data='D,imu=2,fault=0'))
         self.assertFalse(feedback.board_tracking)
 

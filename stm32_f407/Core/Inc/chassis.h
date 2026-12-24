@@ -17,6 +17,8 @@ typedef struct {
 } Report;
 void Chassis_Init(void);
 int Chassis_Command(Twist v);
+int Chassis_CommandAt(Twist v,uint32_t received);
+int Chassis_Expired(void);
 void Chassis_Tick(void);
 Report Chassis_Report(void);
 Report Chassis_OdomReport(void);

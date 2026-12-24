@@ -36,6 +36,7 @@
 #define POINT_KP 1.8f // 位置误差转为平移速度
 #define HEADING_KP 1.5f // 航向纠偏增益
 #define CONTROL_MS 10U
+#define CMD_TIMEOUT_MS 200U  // 10 Hz planner. Only fresh V frames renew drive.
 #define WHEEL_R 0.028f // 车轮直径56mm，半径以米为单位
 #define BASE_R 0.130f
 // Chassis tracking, tuned from manual straight/strafe logs at 0.5 m/s.

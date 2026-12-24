@@ -5,6 +5,57 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from std_msgs.msg import String
 
+clock = getattr(time, 'monotonic', time.time)
+
+
+class X11Link(object):
+    """Check the same forwarded display as the keyboard xterm before motion."""
+    def __init__(self):
+        import ctypes as ct
+        self.lib = ct.CDLL('libX11.so.6')
+        self.lib.XOpenDisplay.argtypes = [ct.c_char_p]
+        self.lib.XOpenDisplay.restype = ct.c_void_p
+        self.lib.XSync.argtypes = [ct.c_void_p, ct.c_int]
+        self.lib.XCloseDisplay.argtypes = [ct.c_void_p]
+        self.display = self.lib.XOpenDisplay(None)
+        if not self.display:
+            raise RuntimeError('No X11 connection for mapping keys')
+
+    def fresh(self):
+        start = clock()
+        # A blocked or broken display cannot renew motion. The serial bridge
+        # and the board expire independently, even if this process hangs.
+        self.lib.XSync(self.display, 1)
+        return 0 <= clock()-start < .14
+
+    def close(self):
+        self.lib.XCloseDisplay(self.display)
+
+
+def latest_key(win, ch, keys, link):
+    if ch not in keys:
+        return ch
+    if link and not link.fresh():
+        curses.flushinp()
+        return ''
+    if not hasattr(win, 'nodelay'):
+        return ch
+    # Coalesce auto-repeat instead of playing an old burst back one frame
+    # at a time. Stop/exit have priority over any pending direction.
+    win.nodelay(True)
+    try:
+        for _ in range(64):
+            k = win.getch()
+            if k < 0:
+                return ch
+            ch = chr(k).lower() if k < 128 else ''
+            if ch not in keys:
+                return ch
+        curses.flushinp()
+        return ''
+    finally:
+        win.timeout(100)
+
 
 def bounded(value, limit):
     return max(-limit, min(limit, value))
@@ -126,13 +177,15 @@ class Feedback(object):
         self.recent.append('%.3f key=%s %s\n' % (stamp, self.key, msg.data.strip()))
         f = dict(p.split('=', 1) for p in msg.data.split(',') if '=' in p)
         self.imu_ok = f.get('imu') == '2'
-        self.board_tracking = f.get('track') == '3'
+        self.board_tracking = f.get('track') if f.get('track') in ('3','4','5') else False
         self.log_drive(stamp, msg.data.strip())
         fault = f.get('fault')
         if fault is None:
             self.status = 'Invalid chassis feedback'
             return
-        if fault == '0':
+        if f.get('wd') == '200/1':
+            self.status = 'Command timed out. Release keys and press SPACE.'
+        elif fault == '0':
             self.status = 'M2 target/RPM/PWM/count  ' + f.get('M2', '-').strip()
         else:
             reason = {'1':'M1 reverse', '2':'M2 reverse', '3':'M3 reverse',
@@ -162,13 +215,17 @@ def run(win):
     # Integer steps avoid drift when adjusting the setpoint repeatedly.
     linear_steps, yaw_steps = 10, 16
     assist = LineAssist()
+
     # ROS base_link axes. The serial bridge alone handles STM32 polarity.
     keys = dict(w=(1,0,0),s=(-1,0,0),a=(0,1,0),d=(0,-1,0),
                 q=(0,0,-1),e=(0,0,1),z=(.707,.707,0),c=(.707,-.707,0))
     while not rospy.is_shutdown():
         k=win.getch()
         ch=chr(k).lower() if 0<=k<128 else ''
+        ch = latest_key(win, ch, keys, link)
         if ch=='x': break
+        if ch==' ' and hasattr(curses,'flushinp'):
+            curses.flushinp()
         if ch in ('+','=','-'):
             linear_steps=max(0, linear_steps + (1 if ch!='-' else -1))
         if ch in ('[',']'):
@@ -194,7 +251,7 @@ def run(win):
                 win.addstr(row, 0, line[:cols-1].ljust(cols-1))
         if rows >= 7 and cols >= 2:
             if feedback.board_tracking:
-                line = 'STM32 track=3   Raw ROS commands   IMU ' + (
+                line = 'STM32 track=%s   Raw ROS commands   IMU ' % feedback.board_tracking + (
                     'OK' if feedback.imu_ok else 'unavailable')
             else:
                 line = 'Yaw %+.1f deg   Cross %+.1f cm   Turn %+.2f rad/s' % (
@@ -207,9 +264,14 @@ feedback = Feedback()
 sub = rospy.Subscriber('/chassis/diag', String, feedback.update, queue_size=10)
 odom_sub = rospy.Subscriber('/odom', Odometry, feedback.odometry, queue_size=1)
 pub=rospy.Publisher('/cmd_vel',Twist,queue_size=1)
+link = None
 try:
+    if os.environ.get('OMNI_MAPPING_X11') == '1':
+        link = X11Link()
     curses.wrapper(run)
 finally:
     pub.publish(Twist())
     time.sleep(.15)
     rospy.signal_shutdown('exit')
+    if link:
+        link.close()

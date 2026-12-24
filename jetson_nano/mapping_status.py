@@ -37,6 +37,8 @@ def check(wait):
            f.get('hold', '0'), f.get('side', '0'), f.get('track', '0')))
     if f.get('fault') != '0':
         raise SystemExit('Chassis fault. Check the vehicle. No automatic reset.')
+    if f.get('track') != '5' or f.get('hold') != '0' or f.get('wd') != '200/0':
+        raise SystemExit('Requires track=5 hold=0 wd=200/0. Manual driving disabled.')
     try:
         rpm = [float(f['M%d' % i].split('/')[1]) for i in (1, 2, 3)]
         velocity = [float(v) for v in f['V'].split('/')]

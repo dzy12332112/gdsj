@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # coding: utf-8
-# ROS1，串口设备由 ~port 指定。退出时发送零速。hold=1 固件不提供断联清零。
+# ROS1，串口设备由 ~port 指定。只向 track=5 且指令看门狗启用的下位机发运动目标。
 import re
 import math
 import threading
@@ -60,6 +60,8 @@ class Bridge:
         self.debug_origin = None
         self.control_ready = False
         self.odom_time = self.diag_time = None
+        self.last_motion = None
+        self.needs_zero = False
         self.last_status = None
         self.recovering = False
         self.recovery_done = threading.Event()
@@ -103,6 +105,7 @@ class Bridge:
                 self.recovering = False
 
     def command(self, msg):
+        zero = not (msg.linear.x or msg.linear.y or msg.angular.z)
         v = chassis_axes(msg.linear.x, msg.linear.y, msg.angular.z)
         try:
             frame = velocity_frame(v)
@@ -110,21 +113,40 @@ class Bridge:
             frame = b'V,0,0,0\n'
             rospy.logwarn_throttle(1.0, 'Sending zero command: %s' % exc)
         with self.lock:
-            if self.port.is_open and self.control_ready:
+            if self.port.is_open and (self.control_ready or zero):
                 now = clock()
-                if self.recovering or any(t is None or not 0 <= now-t < .25
+                if zero:
+                    self.needs_zero = False
+                elif self.last_motion is not None and now-self.last_motion >= .16:
+                    self.needs_zero = True
+                if self.needs_zero or self.recovering or any(t is None or not 0 <= now-t < .25
                        for t in (self.odom_time, self.diag_time)):
+                    if not zero and self.last_motion is not None:
+                        self.needs_zero = True
                     frame = b'V,0,0,0\n'
                 self.port.write(frame)
+                self.last_motion = None if zero or frame == b'V,0,0,0\n' else now
+
+    def expire_motion(self):
+        # Independent of callbacks and simulated ROS time. Never resend motion.
+        with self.lock:
+            if self.last_motion is not None and clock()-self.last_motion >= .16:
+                self.needs_zero = True
+                self.last_motion = None
+                if self.port.is_open:
+                    self.port.write(b'V,0,0,0\n')
 
     def feedback(self, line):
         if line.startswith(b'D,') and line.endswith(b'\n'):
             fields = dict(p.split(b'=', 1) for p in line.strip().split(b',')[1:] if b'=' in p)
             healthy = (fields.get(b'fault') == b'0' and fields.get(b'imu') in (b'0', b'2', b'3')
-                       and fields.get(b'wd') == b'450/0')
+                       and fields.get(b'track') == b'5' and fields.get(b'hold') == b'0'
+                       and fields.get(b'wd') == b'200/0')
             with self.lock:
                 self.last_status = (clock(), fields)
                 self.diag_time = clock() if healthy else None
+                if fields.get(b'wd') == b'200/1':
+                    self.needs_zero = True
                 if (self.recovering and healthy and fields.get(b'ccr') == b'0/0/0'
                         and fields.get(b'V') == b'0.000/0.000/0.000'):
                     self.recovery_done.set()
@@ -188,6 +210,7 @@ class Bridge:
     def run(self):
         try:
             while not rospy.is_shutdown():
+                self.expire_motion()
                 self.feedback(self.port.readline(640))
         finally:
             with self.lock:

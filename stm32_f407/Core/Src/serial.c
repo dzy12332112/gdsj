@@ -128,6 +128,7 @@ static uint32_t accepted,rejected,cmd_ms;
 static Twist requested;
 static uint8_t byte_in;
 static volatile uint8_t head,tail,bad,queue[256];
+static volatile uint32_t received_ms[256];
 static uint32_t sent;
 static void arm(void){
  if(HAL_UART_Receive_IT(&ROS_UART,&byte_in,1)!=HAL_OK) bad=1;
@@ -138,7 +139,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *h){
  uint8_t next=(uint8_t)(head+1);
  rx_bytes++;
  if(next==tail){overruns++;bad=1;}
- else{queue[head]=byte_in;head=next;}
+ else{queue[head]=byte_in;received_ms[head]=HAL_GetTick();head=next;}
  arm();
 }
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *h){
@@ -190,8 +191,8 @@ static void receive(void){
    if(ROS_UART.RxState==HAL_UART_STATE_READY) arm();
   }
   if(tail==head) break;
+  uint32_t now=received_ms[tail];
   uint8_t c=queue[tail++];
-  uint32_t now=HAL_GetTick();
   if(now-last>100U){len=0;drop=0;}
   last=now;
   if(c=='\n'){
@@ -200,8 +201,8 @@ static void receive(void){
    Twist v;
    int rpm=m1_rpm(line,len);
    if(!drop && rpm){
-    if(!Chassis_M1Test(rpm,line[2]=='B')) rejected++;
-   }else if(!drop && parse(line,&v) && Chassis_Command(v)){
+    if(HAL_GetTick()-now>=CMD_TIMEOUT_MS || !Chassis_M1Test(rpm,line[2]=='B')) rejected++;
+   }else if(!drop && parse(line,&v) && Chassis_CommandAt(v,now)){
     requested=v;accepted++;cmd_ms=now;
    }else rejected++;
    len=drop=0;
@@ -227,8 +228,7 @@ void Serial_Task(void){
   // O 帧协议不变。另起一行上报控制器实际写入的占空比和编码器增量。
   if(n<=0 || n>=(int)sizeof odom) return;
   int used=snprintf(odom+n,sizeof odom-n,
-    // Legacy Jetson requires fixed fault and wd fields. hold=1 identifies continuous drive.
-    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=0,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=450/0,hold=1,dirtest=0,gcal=3,ccr=%d/%d/%d",
+    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=0,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%d,hold=0,dirtest=0,gcal=3,ccr=%d/%d/%d",
     (unsigned long)rx_bytes,(unsigned long)accepted,(unsigned long)rejected,
     (unsigned long)rx_errors,(unsigned long)last_error,(unsigned long)overruns,
     (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,
@@ -238,7 +238,7 @@ void Serial_Task(void){
     MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)now,
     r.pulse_peak[0],r.pulse_peak[1],r.pulse_peak[2],Battery_PinMillivolts(),high,low,
     (unsigned long)r.sample_us,(unsigned long)r.total[0],(unsigned long)r.total[1],(unsigned long)r.total[2],
-    r.ccr[0],r.ccr[1],r.ccr[2]);
+    CMD_TIMEOUT_MS,Chassis_Expired(),r.ccr[0],r.ccr[1],r.ccr[2]);
   high=low=0;
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
@@ -249,7 +249,7 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=3,side=1,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
+  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=1,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
                 (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
                 (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges);
   if(used<=0 || used>=(int)sizeof odom-n) return;
