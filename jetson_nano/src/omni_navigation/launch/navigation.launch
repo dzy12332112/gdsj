@@ -1,31 +1,57 @@
 <launch>
+  <!-- amcl 只定位，nav 同时启动路径规划和速度控制。 -->
   <arg name="mode" default="nav"/>
+  <!-- 静态地图 YAML 文件路径，定位和导航时使用。 -->
   <arg name="map"/>
+  <!-- ROBOT_RADIUS 为车体碰撞半径（米），用于目标检查和两张代价地图。 -->
   <arg name="radius" default="$(optenv ROBOT_RADIUS 0.10)"/>
+  <!-- AMCL 将地图变换时间戳向后延长的秒数，检查数据新鲜度时会扣除这段时间。 -->
   <arg name="amcl_tolerance" default="0.5"/>
+  <!-- 运行速度参数脚本的解释器，Noetic 使用 Python 3，Melodic 使用系统 Python。 -->
   <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
   <node pkg="map_server" type="map_server" name="map_server" args="&quot;$(arg map)&quot;" required="true"/>
   <node pkg="amcl" type="amcl" name="amcl" required="true" clear_params="true">
+    <!-- 地图到里程计坐标变换的有效期延长量（秒）。 -->
     <param name="transform_tolerance" value="$(arg amcl_tolerance)"/>
     <rosparam file="$(find omni_navigation)/config/amcl.yaml"/>
   </node>
   <node pkg="omni_navigation" type="navigation.py" name="navigation" required="true" output="screen">
+    <!-- 仅 nav 模式允许接收目标和下发导航速度。 -->
     <param name="navigate" value="$(eval arg('mode') == 'nav')"/>
+    <!-- 导航出口与规划器共用上限，纯转向和到点调姿也检查。 -->
+    <param if="$(eval arg('mode') == 'nav')" name="max_trans" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_trans"/>
+    <param if="$(eval arg('mode') == 'nav')" name="max_yaw_rate" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_theta"/>
+    <!-- 检查目标周围是否留有足够的车体空间（米）。 -->
     <param name="radius" value="$(arg radius)"/>
+    <!-- 与 AMCL 的 transform_tolerance 使用同一个时间参数（秒）。 -->
     <param name="amcl_tolerance" value="$(arg amcl_tolerance)"/>
+    <!-- 激光端点与地图障碍物的最低匹配比例，0.40 表示 40%。 -->
     <param name="min_match" value="0.40"/>
+    <!-- X、Y 位置标准差各自的上限（米）。 -->
     <param name="max_xy_std" value="0.25"/>
+    <!-- 航向角标准差上限（弧度）。 -->
     <param name="max_yaw_std" value="0.30"/>
   </node>
   <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen" clear_params="true">
+    <!-- 规划速度先交给 navigation.py 检查，通过后才送到底盘。 -->
     <remap from="/cmd_vel" to="/navigation/planner_cmd"/>
     <remap from="/move_base_simple/goal" to="/navigation/unused_simple_goal"/>
-    <rosparam file="$(find omni_navigation)/config/nav.yaml" subst_value="true"/>
+    <!-- 直接读取 UTF-8 配置，避免 Melodic 的 Python 2 在整份 YAML 中替换参数。 -->
+    <rosparam file="$(find omni_navigation)/config/nav.yaml"/>
+    <!-- 全局与局部代价地图共用车体碰撞半径（米），与障碍物膨胀半径分开设置。 -->
+    <param name="global_costmap/robot_radius" type="double" value="$(arg radius)"/>
+    <param name="local_costmap/robot_radius" type="double" value="$(arg radius)"/>
+    <!-- 前进速度上限（m/s），由 NAV_SPEED 和规划器范围共同限制。 -->
     <param name="DWAPlannerROS/max_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_x"/>
+    <!-- 后退速度下界（m/s，负值），绝对值受 NAV_SPEED 限制。 -->
     <param name="DWAPlannerROS/min_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; min_vel_x"/>
+    <!-- 向左横移速度上限（m/s），受 NAV_SPEED 限制。 -->
     <param name="DWAPlannerROS/max_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_y"/>
+    <!-- 向右横移速度下界（m/s，负值），绝对值受 NAV_SPEED 限制。 -->
     <param name="DWAPlannerROS/min_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; min_vel_y"/>
+    <!-- 平移合速度上限（m/s），NAV_SPEED 默认 0.70，允许 0.48 至 1.50。 -->
     <param name="DWAPlannerROS/max_vel_trans" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_trans"/>
+    <!-- 旋转速度幅值上限（rad/s），NAV_YAW_RATE 默认 0.60，至少 0.30。 -->
     <param name="DWAPlannerROS/max_vel_theta" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_theta"/>
   </node>
 </launch>

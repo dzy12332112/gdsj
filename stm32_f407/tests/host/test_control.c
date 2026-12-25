@@ -36,6 +36,7 @@ uint32_t ImuRTOS_Timeouts(void){return 1;}
 #endif
 unsigned MPU6050_ReadZ(uint32_t t,float *v){ (void)t; *v=gyro; return imu; }
 unsigned MPU6050_Diag(unsigned s){return s;}
+unsigned MPU6050_Recoveries(void){return 3;}
 unsigned MPU6050_ProbeCount(void){return 0;}
 unsigned MPU6050_Samples(void){return 200;}
 unsigned MPU6050_Id(unsigned i){return i;}
@@ -558,9 +559,43 @@ static int sweep(void){
  }
  return 0;
 }
+static void test_stop_feedback(void){
+ imu=IMU_OK;
+ assert(Chassis_StillForIMU());
+ for(int d=-1;d<=1;d+=2){
+  simulated[1]=120.f*d;simulated[2]=-120.f*d;
+  const char *go=d>0?"V,0.5,0,0\n":"V,-0.5,0,0\n";
+  for(int k=0;k<3;k++){send_frame(go);advance(100);}
+  assert(!Chassis_StillForIMU());
+  stop();
+  Report r=advance(150);
+  off(r);assert(!r.stop_demand[1]);
+  gyro=.25f*d;
+  r=advance(10);
+  off(r);assert(!r.stop_demand[0] && d*r.stop_demand[1]<0 && d*r.stop_demand[2]>0);
+  assert(abs(r.stop_demand[1])>abs(r.stop_demand[2]));
+  simulated[1]=-20.f*d;
+  r=advance(10);off(r);assert(!r.stop_demand[1]);
+  simulated[1]=120.f*d;gyro=0;
+  r=advance(10);off(r);assert(!r.stop_demand[1]);
+  imu=IMU_ERROR;r=advance(10);off(r);assert(!r.stop_demand[2]);
+  imu=IMU_OK;r=advance(10);off(r);assert(!r.stop_demand[2]);
+  memset(simulated,0,sizeof simulated);
+  off(advance(IMU_QUIET_MS-10));assert(!Chassis_StillForIMU());
+  off(advance(10));assert(Chassis_StillForIMU());
+  simulated[0]=4.f;
+  off(advance(10));assert(!Chassis_StillForIMU());
+  simulated[0]=0;off(advance(IMU_QUIET_MS));
+  assert(Chassis_StillForIMU());
+ }
+ assert(strstr(telemetry,",ir=3,bs=0/0/0\n"));
+ puts("PASS stationary qualification, IMU damping monitor and zero output");
+}
 int main(int argc,char **argv){
  Chassis_Init(); Serial_Init();
  off(advance(2400));
+ assert(Chassis_StillForIMU());
+ if(argc==2 && !strcmp(argv[1],"brake")){test_stop_feedback();return 0;}
  if(argc==2 && !strcmp(argv[1],"replay")) return replay_tracking();
  if(argc==2 && !strcmp(argv[1],"sweep")) return sweep();
  if(argc>1 && (!strcmp(argv[1],"m2stall") || !strcmp(argv[1],"m2positive") ||

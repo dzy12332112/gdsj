@@ -1,13 +1,14 @@
-base_frame_id: base_link
-global_frame_id: map
-odom_frame_id: odom
-odom_model_type: omni
-laser_model_type: likelihood_field
-min_particles: 150
-max_particles: 1200
-update_min_d: 0.05
-update_min_a: 0.08
-resample_interval: 1
-laser_max_beams: 60
-laser_max_range: 8.0
-save_pose_rate: -1.0
+# AMCL 在已有地图上估计车辆位置和航向
+base_frame_id: base_link              # 车体坐标系
+global_frame_id: map                  # 定位结果使用的全局地图坐标系
+odom_frame_id: odom                   # 底盘里程计坐标系
+odom_model_type: omni                 # 全向运动模型，允许横移
+laser_model_type: likelihood_field    # 按激光端点到地图障碍物的距离评估匹配程度
+min_particles: 150                    # 粒子数量下限
+max_particles: 1200                   # 粒子数量上限，增大后可能增加计算量
+update_min_d: 0.03                    # 低速斜行时也尽量每圈雷达更新一次（米）
+update_min_a: 0.04                    # 约 2.3 度，减少转向期间跳过的扫描
+resample_interval: 1                  # 每完成多少次滤波更新进行一次重采样
+laser_max_beams: 60                   # 每帧用于定位的激光束数上限
+laser_max_range: 8.0                  # 定位使用的最远激光距离（米）
+save_pose_rate: -1.0                  # 位姿保存频率（Hz），负值关闭定期保存

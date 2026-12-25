@@ -77,6 +77,120 @@ def ready():
 
 
 class NavigationTests(unittest.TestCase):
+    def test_n10_deskew_uses_reverse_order_and_odom_not_map_jumps(self):
+        g = nav.Grid(NS(header=header(0), data=[0]*400**2,
+                        info=NS(width=400, height=400, resolution=.05, origin=pose(-10,-10))))
+        s = NS(header=header(10., 'laser_link'), angle_min=0., angle_increment=math.pi/280,
+               time_increment=.125/560, scan_time=.125, range_min=.12, range_max=10., ranges=[])
+        for i in range(561):
+            f = 1-i/560.
+            a = i*math.pi/280 + .075*f
+            c, b = math.cos(a), math.sin(a)
+            d = min((5.-math.copysign(.08*f,c))/max(abs(c),1e-8), 5./max(abs(b),1e-8))
+            s.ranges.append(d)
+            x,y = g.cell(.08*f+d*c, d*b)
+            g.data[x+400*y] = 100
+        n = nav.Navigation.__new__(nav.Navigation)
+        def lookup(parent, child, stamp):
+            self.assertEqual((parent, child), ('odom','laser_link'))
+            end = stamp is None
+            p = pose(0., .08 if end else 0., math.pi/2 + (.075 if end else 0.))
+            return NS(header=header(10.125 if end else 10.),
+                      transform=NS(translation=p.position, rotation=p.orientation))
+        n.buffer = NS(lookup_transform=lookup)
+        with patch.object(nav.rospy, 'Time', return_value=None, create=True):
+            motion = n.scan_motion(s, (0,0,0))
+            s.scan_time = .3
+            self.assertIsNone(n.scan_motion(s, (0,0,0)))
+        self.assertAlmostEqual(motion[0], .08)
+        self.assertAlmostEqual(motion[2], .075)
+        self.assertLess(g.match(s, (0,0,0)), .9)
+        self.assertGreater(g.match(s, (0,0,0), motion), .99)
+        self.assertAlmostEqual(nav.sweep_motion((0,0,0), (0,0,3.13), (0,0,-3.13), .125)[2],
+                               2*math.pi-6.26)
+        self.assertIsNone(nav.sweep_motion((0,0,0), (0,0,0), (1,0,0), .125))
+
+    def test_incident_velocity_limits(self):
+        def limit(v, last=None, score=1., yaw=.60):
+            return nav.bounded_velocity(v, last, 10., .70, yaw, score, .40, 1.5)[0]
+        diagonal = (1.2853, .7546, .6)
+        self.assertAlmostEqual(math.hypot(*limit(diagonal)[:2]), .48)
+        last = 9.92, (.48, 0., 0.)
+        self.assertAlmostEqual(math.hypot(*limit(diagonal, last)[:2]), .524)
+        self.assertAlmostEqual(math.hypot(*limit(diagonal, last, .47)[:2]), .48)
+        self.assertAlmostEqual(limit((1.4,0.,0.), (9.92,(.70,0.,0.)), .55)[0], .59)
+        self.assertAlmostEqual(limit((0.,0.,-2.2707))[2], -.60)
+        self.assertAlmostEqual(limit((0.,0.,1.164), yaw=.35)[2], .35)
+        self.assertEqual(limit((.41,0.,1.164)), (0.,0.,0.))
+        self.assertEqual(limit((0.,0.,0.), last), (0.,0.,0.))
+        self.assertEqual(limit((1.,0.,0.), (9.99,(0.,0.,.5)))[0], .48)
+
+    def test_pause_zero_until_three_fresh_scans_or_cancel(self):
+        n = nav.Navigation.__new__(nav.Navigation)
+        n.lock, n.monitor, n.sent = threading.RLock(), ready(), 9.5
+        n.result, n.last_motion, n.last_status = 'active', 9.94, 10.
+        n.connected, n.max_trans, n.max_yaw = True, .70, .60
+        n.check_scan = lambda t: None
+        m = n.monitor
+        m.goal_xy = (1.5, 0.)
+        values, cancelled = [], []
+        n.out = NS(publish=lambda msg: values.append(msg.linear.x), get_num_connections=lambda: 1)
+        n.client = NS(get_state=lambda: 1, cancel_goal=lambda: cancelled.append(True))
+        msg = twist()
+        msg._connection_header = {'callerid':'/move_base'}
+        msg.linear.x = .70
+        def step(t, score):
+            m.odom = m.diag = n.tf_stamp = t
+            m.grid.match = lambda *args: score
+            m.observe(scan(t), (0,0,0), (0,0,0), t)
+            with patch.object(nav, 'clock', return_value=t), patch.object(
+                    nav.rospy, 'get_time', return_value=t, create=True):
+                n.tick()
+                n.velocity(msg)
+        step(10., .34)
+        self.assertEqual(n.result, nav.HOLD_REASON)
+        step(10.1, .49)
+        step(10.2, .50)
+        self.assertTrue(values and all(v == 0 for v in values))
+        self.assertEqual(cancelled, [])
+        step(10.3, .51)
+        self.assertEqual(values[-1], .48)
+        step(10.4, .34)
+        step(10.49, .10)
+        self.assertEqual(values[-1], 0.)
+        self.assertIsNone(n.sent)
+        self.assertEqual(cancelled, [True])
+
+    def test_alignment_pause_cannot_mask_faults_or_extend_deadline(self):
+        for cause in ('weak twice','invalid cell','hard loss','scan gap','timeout','stale TF'):
+            m = ready()
+            m.goal_xy = (1.,0.)
+            def observe(t, score):
+                m.grid.match = lambda *a: score
+                m.odom = m.diag = t
+                m.observe(scan(t), (0,0,0), (0,0,0), t)
+            if cause == 'invalid cell':
+                m.grid.data[20*40+20] = -1
+            observe(10., .1 if cause == 'hard loss' else .34)
+            t = 10.
+            if cause == 'weak twice':
+                t = 10.1
+                observe(t, .39)
+            elif cause == 'scan gap':
+                t = 10.25
+                observe(t, .55)
+            elif cause == 'timeout':
+                for t in (10.22,10.44,10.66):
+                    observe(t, .55)
+            elif cause == 'stale TF':
+                n = nav.Navigation.__new__(nav.Navigation)
+                n.monitor, n.tf_stamp, n.client = m, 9.5, None
+                with patch.object(nav, 'clock', return_value=t), patch.object(
+                        nav.rospy, 'get_time', return_value=t, create=True):
+                    self.assertEqual(n.reason(), 'stale map TF')
+                continue
+            self.assertEqual(m.reason(t,t), 'check laser/map alignment', cause)
+
     def test_grid(self):
         g = grid()
         self.assertTrue(g.free(0, 0, .22))
@@ -159,6 +273,7 @@ class NavigationTests(unittest.TestCase):
     def test_drive_trace_keeps_command_and_feedback_separate(self):
         n = nav.Navigation.__new__(nav.Navigation)
         n.lock, n.monitor, n.sent = threading.RLock(), ready(), 10.
+        n.result = 'active'
         m = n.monitor
         self.assertEqual(m.drive_status(10.), 'cmd=waiting')
         m.command = 10., (.048, 0., 0.)
@@ -177,6 +292,8 @@ class NavigationTests(unittest.TestCase):
             a, b = map(json.loads, path.read_text().splitlines())
             self.assertEqual(a['diag'], frame)
             self.assertEqual(a['command'], [.048, 0., 0.])
+            self.assertEqual((a['match'], a['streak'], a['scan_stamp']), (1., 3, 9.9))
+            self.assertEqual(a['pose'], [0., 0., 0.])
             self.assertIsNone(b['command'])
         m.command = 11., (0., 0., 0.)
         self.assertIn('feedback=stale', m.drive_status(11.))
@@ -194,6 +311,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_velocity_gate_and_recovery(self):
         n = nav.Navigation.__new__(nav.Navigation)
+        n.max_trans, n.max_yaw = .70, .60
         n.lock, n.monitor = threading.RLock(), ready()
         n.sent = n.last_motion = None
         n.tf_stamp = 9.9
@@ -253,6 +371,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_translation_limits_do_not_boost_slow_arcs_or_block_rotation(self):
         n = nav.Navigation.__new__(nav.Navigation)
+        n.max_trans, n.max_yaw = 1.50, .60
         n.lock, n.monitor, n.sent = threading.RLock(), ready(), 10.
         n.last_motion, n.tf_stamp, n.connected = None, 9.9, True
         values = []
@@ -267,11 +386,87 @@ class NavigationTests(unittest.TestCase):
                 msg = twist()
                 msg._connection_header = {'callerid': '/move_base'}
                 msg.linear.x, msg.linear.y, msg.angular.z = v
+                # Already cruising, so this isolates absolute speed checks from launch.
+                n.monitor.command = 9.95, v
                 n.velocity(msg)
                 speed = math.hypot(*v[:2])
                 self.assertEqual(values[-1], v if speed == 0 or .4 <= speed <= 1.5 else (0.,)*3)
         self.assertEqual(n.result, 'translation over limit')
         self.assertIsNone(n.sent)
+
+    def test_approach_curve(self):
+        caps = [nav.approach_limit(i/100., .20) for i in range(301)]
+        self.assertEqual(caps, sorted(caps))
+        self.assertEqual(caps[0], nav.MIN_TRANS)
+        self.assertAlmostEqual(caps[34], nav.MIN_TRANS)
+        self.assertEqual(caps[200], nav.MAX_TRANS)
+        self.assertLess(nav.approach_limit(1., .40), caps[100])
+        for i in range(35, 177):
+            speed = caps[i]
+            self.assertAlmostEqual(.20 + .35*speed + (speed**2 - .40**2)/2, i/100.)
+
+    def test_approach_with_delayed_scans(self):
+        # Ideal tracking, 80 ms commands and 125 ms laser sweeps. Check
+        # the command reaching the 10 cm XY tolerance, not physical braking.
+        for start in (.28, .50, 1., 1.5, 2., 3.):
+            for cruise in (.48, .50, .75, 1., 1.5):
+                for delay in (125, 175, 225):
+                    for phase in range(0, 125, 5):
+                        remaining = [start] * 500
+                        for t in range(0, 10000, 80):
+                            age = delay + (t+phase) % 125
+                            limit = nav.approach_limit(remaining[-1-age], age*.001)
+                            speed = min(cruise, limit)
+                            d = remaining[-1]
+                            remaining.extend(d-speed*dt*.001 for dt in range(1, 81))
+                            if remaining[-1] <= .10:
+                                break
+                        self.assertLessEqual(remaining[-1], .10)
+                        self.assertAlmostEqual(speed, nav.MIN_TRANS)
+
+    def test_navigation_slows_before_goal_and_never_delays_zero(self):
+        n = nav.Navigation.__new__(nav.Navigation)
+        n.max_trans, n.max_yaw = 1.50, .60
+        n.lock, n.monitor, n.sent = threading.RLock(), ready(), None
+        n.last_motion, n.tf_stamp, n.connected, n.radius = None, 9.9, True, .10
+        values = []
+        n.out = NS(publish=lambda m: values.append((m.linear.x, m.linear.y, m.angular.z)),
+                   get_num_connections=lambda: 1)
+        n.client = NS(send_goal=lambda goal: None, get_state=lambda: 1, cancel_goal=lambda: None)
+        def drive(x, y, w):
+            msg = twist()
+            msg._connection_header = {'callerid': '/move_base'}
+            msg.linear.x, msg.linear.y, msg.angular.z = x, y, w
+            n.velocity(msg)
+            self.assertEqual((msg.linear.x, msg.linear.y, msg.angular.z), (x, y, w))
+            self.assertEqual(values[-1], n.monitor.command[1])
+            return values[-1]
+        with patch.object(nav, 'clock', return_value=10.), patch.object(
+                nav.rospy, 'get_time', return_value=10., create=True):
+            n.goal(NS(header=header(10), pose=pose(.60, -.80)))
+            self.assertEqual(n.monitor.goal_xy, (.60, -.80))
+            self.assertEqual(drive(.48, 0., 0.), (.48, 0., 0.))
+            n.monitor.command = 9.95, (.9, -1.2, .45)
+            for d in (1., .7, .50, .25, .12):
+                n.monitor.position = (.60*(1-d), -.80*(1-d), 0.)
+                cap = nav.approach_limit(d, .1)
+                x, y, w = drive(.9, -1.2, .45)
+                self.assertAlmostEqual(math.hypot(x, y), cap)
+                self.assertAlmostEqual(x, .60*cap)
+                self.assertAlmostEqual(y, -.80*cap)
+                self.assertAlmostEqual(w, .30*cap)
+                self.assertIn('approach', n.result)
+            self.assertEqual(drive(0., 0., 0.), (0., 0., 0.))
+            self.assertIsNone(n.last_motion)
+            self.assertEqual(drive(0., 0., -.5), (0., 0., -.5))
+            self.assertEqual(drive(.2, 0., .5), (0., 0., 0.))
+            self.assertAlmostEqual(drive(-1.5, 0., 0.)[0], -.40)
+            n.cancel(None)
+            self.assertEqual(values[-1], (0., 0., 0.))
+            self.assertIsNone(n.monitor.goal_xy)
+            n.monitor.position = (0., 0., 0.)
+            n.goal(NS(header=header(10), pose=pose(1.4, 1.4)))
+            self.assertEqual(drive(1.5, 0., 0.), (.48, 0., 0.))
 
     def test_n10_sweep_age_and_rx_timeout_are_independent(self):
         n = nav.Navigation.__new__(nav.Navigation)
@@ -318,12 +513,18 @@ class NavigationTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('yaml'), 'PyYAML needed for config parsing')
     def test_global_planner_and_radius(self):
         import yaml
-        for launch in (CH/'launch/robot.launch', NAV/'launch/navigation.launch'):
-            radius = ET.parse(str(launch)).find("arg[@name='radius']")
+        tree = ET.parse(str(NAV/'launch/navigation.launch'))
+        for launch in (ET.parse(str(CH/'launch/robot.launch')), tree):
+            radius = launch.find("arg[@name='radius']")
             self.assertEqual(radius.get('default'), '$(optenv ROBOT_RADIUS 0.10)')
-        cfg = yaml.safe_load((NAV/'config/nav.yaml').read_text())
+        cfg = yaml.safe_load((NAV/'config/nav.yaml').read_text(encoding='utf8'))
+        planner = tree.find("node[@name='move_base']")
+        self.assertEqual(planner.find('rosparam').get('subst_value', 'false'), 'false')
         for name in ('global_costmap', 'local_costmap'):
-            self.assertEqual(cfg[name]['robot_radius'], '$(arg radius)')
+            radius = planner.find("param[@name='%s/robot_radius']" % name)
+            self.assertEqual(radius.get('value'), '$(arg radius)')
+            self.assertEqual(radius.get('type'), 'double')
+            self.assertNotIn('robot_radius', cfg[name])
             self.assertEqual(cfg[name]['inflation']['inflation_radius'], .10)
         self.assertEqual(cfg['base_global_planner'], 'global_planner/GlobalPlanner')
         self.assertTrue(cfg['GlobalPlanner']['use_grid_path'])
@@ -337,7 +538,7 @@ class NavigationTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('yaml'), 'PyYAML needed for config parsing')
     def test_dwa_window_from_rest(self):
         import yaml
-        cfg = yaml.safe_load((NAV/'config/nav.yaml').read_text())
+        cfg = yaml.safe_load((NAV/'config/nav.yaml').read_text(encoding='utf8'))
         dwa = cfg['DWAPlannerROS']
         self.assertEqual(dwa['min_vel_trans'], nav.MIN_TRANS)
         self.assertGreater(dwa['min_vel_theta'], dwa['acc_lim_theta']/cfg['controller_frequency'])
@@ -354,8 +555,8 @@ class NavigationTests(unittest.TestCase):
         cfg = NS(min={'min_vel_y':-1.}, max={'max_vel_trans':.4,'max_vel_theta':2.})
         with patch.dict(os.environ, {}, clear=True):
             wide = NS(min={'min_vel_y':-math.inf}, max={'max_vel_trans':math.inf})
-            self.assertEqual(mod.navigation_bound(wide,'max_vel_trans'), nav.MAX_TRANS)
-            self.assertEqual(mod.navigation_bound(wide,'min_vel_y'), -nav.MAX_TRANS)
+            self.assertEqual(mod.navigation_bound(wide,'max_vel_trans'), .70)
+            self.assertEqual(mod.navigation_bound(wide,'min_vel_y'), -.70)
         with patch.dict(os.environ, NAV_SPEED='0.50', NAV_YAW_RATE='0.80'):
             self.assertEqual(mod.navigation_bound(cfg,'min_vel_y'), -.5)
             self.assertEqual(mod.navigation_bound(cfg,'max_vel_trans'), .4)

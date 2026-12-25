@@ -1,39 +1,48 @@
 <launch>
+  <!-- 工作模式。base 只启动底盘和传感器，mapping 建图，amcl 定位，nav 定位并导航。 -->
   <arg name="mode" default="mapping"/>
+  <!-- 静态地图 YAML 文件路径，定位和导航时使用。 -->
   <arg name="map" default=""/>
+  <!-- ROBOT_RADIUS 为车体碰撞半径（米），用于目标检查和两张代价地图。 -->
   <arg name="radius" default="$(optenv ROBOT_RADIUS 0.10)"/>
+  <!-- AMCL 将地图变换时间戳向后延长的秒数，检查数据新鲜度时会扣除这段时间。 -->
   <arg name="amcl_tolerance" default="0.5"/>
+  <!-- 运行速度参数脚本的解释器，Noetic 使用 Python 3，Melodic 使用系统 Python。 -->
   <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
-  <!-- The bridge reopens its own port. Keep the map alive even on a process crash. -->
+  <!-- 串口由底盘节点自动重连。节点异常退出后等待 2 秒重启，保留建图进程。 -->
   <node pkg="omni_chassis" type="chassis_node.py" name="chassis" respawn="true" respawn_delay="2" output="screen">
+    <!-- BASE_PORT 指定连接 STM32 的底盘串口。 -->
     <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
     <remap if="$(eval arg('mode') == 'nav')" from="/cmd_vel" to="/navigation/cmd_vel"/>
   </node>
-  <!-- base_link origin at the ground projection of the mass center.
-       Metres, X forward, Y left, Z up. IMU height has not been measured. -->
+  <!-- 车体原点为质心在地面的投影，X 向前、Y 向左、Z 向上。
+       LASER_POSE 按 X、Y、Z（米）、偏航、俯仰、横滚（弧度）填写雷达安装位姿。 -->
   <node pkg="tf2_ros" type="static_transform_publisher" name="laser_tf"
     args="$(optenv LASER_POSE 0.03 0 0.15 0 0 0) base_link laser_link"/>
+  <!-- IMU_POSE 与雷达位姿的顺序和单位相同，IMU 高度尚未实测。 -->
   <node pkg="tf2_ros" type="static_transform_publisher" name="imu_tf"
     args="$(optenv IMU_POSE -0.07 0.03 0 0 0 0) base_link imu_link"/>
   <node pkg="lslidar_driver" type="lslidar_driver_node" name="lslidar_driver_node" output="screen" required="true">
+    <!-- LASER_PORT 指定激光雷达串口。 -->
     <param name="serial_port" value="$(optenv LASER_PORT /dev/ttyACM0)"/>
     <rosparam>
-      lidar_name: N10
-      interface_selection: serial
-      frame_id: laser_link
-      scan_topic: scan
-      angle_disable_min: 0.0
-      angle_disable_max: 0.0
-      min_range: 0.12
-      max_range: 10.0
-      pubScan: true
-      pubPointCloud2: false
-      use_gps_ts: false
-      compensation: false
-      high_reflection: false
+      lidar_name: N10            # 雷达型号
+      interface_selection: serial  # 串口通信模式
+      frame_id: laser_link       # 扫描数据所在的雷达坐标系
+      scan_topic: scan           # 二维扫描话题
+      angle_disable_min: 0.0     # 屏蔽角区间的起始角（度）
+      angle_disable_max: 0.0     # 屏蔽角区间的终止角（度）
+      min_range: 0.12            # 最小有效测距（米）
+      max_range: 10.0            # 最大有效测距（米）
+      pubScan: true              # 发布二维激光扫描数据
+      pubPointCloud2: false      # 发布三维点云消息
+      use_gps_ts: false          # 使用 GPS 时间戳
+      compensation: false        # 启用雷达驱动的补偿功能
+      high_reflection: false     # 启用高反射模式
     </rosparam>
   </node>
   <include if="$(eval arg('mode') == 'mapping')" file="$(find omni_navigation)/launch/mapping.launch"/>
+  <!-- 向定位和导航模块传递上面的模式、地图、车体半径、时间容差和解释器。 -->
   <include if="$(eval arg('mode') in ['amcl', 'nav'])" file="$(find omni_navigation)/launch/navigation.launch">
     <arg name="mode" value="$(arg mode)"/>
     <arg name="map" value="$(arg map)"/>

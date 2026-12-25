@@ -23,11 +23,13 @@ def bound(config, name):
 
 
 def navigation_bound(config, name):
-    # DWA's generated range can be infinite. It is not a vehicle rating.
+    # 平移上限 NAV_SPEED（m/s）和角速度上限 NAV_YAW_RATE（rad/s）取环境变量或下方默认值。
+    # 0.48 是当前静止起步所需的最小平移上限。1.50 与 navigation.py 的 MAX_TRANS 一致。
+    # 角速度上限不得低于 nav.yaml 的 min_vel_theta。最终还要受 DWA 自身范围限制。
     limit = bound(config, name)
     angular = name == 'max_vel_theta'
     key = 'NAV_YAW_RATE' if angular else 'NAV_SPEED'
-    value = float(os.environ.get(key, '0.60' if angular else '1.50'))
+    value = float(os.environ.get(key, '0.60' if angular else '0.70'))
     if not angular and not .48 <= value <= 1.50:
         raise ValueError('NAV_SPEED must be between 0.48 and 1.50 m/s')
     if angular and not .30 <= value <= 9999.99999:

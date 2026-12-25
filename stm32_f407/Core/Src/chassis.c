@@ -5,6 +5,7 @@
 #include "mpu6050.h"
 #include "encoder.h"
 #include "pid.h"
+#include "stop_feedback.h"
 #include <math.h>
 static float tx[3],ty[3];
 static const float to_rpm=60.f/(6.283185307f*WHEEL_R);
@@ -18,6 +19,13 @@ static uint32_t start;
 static volatile uint8_t ready,ros,test_done;
 // Only the timed M1 RPM comparison remains. Every output uses PID_Step.
 static volatile int m1_target,m1_profile;
+static volatile unsigned quiet_ticks;
+
+// The control ISR counts consecutive valid samples. Never infer standstill
+// from the last UART command alone, or from elapsed time with no wheel samples.
+int Chassis_StillForIMU(void){
+ return quiet_ticks*CONTROL_MS>=IMU_QUIET_MS && !cmd.x && !cmd.y && !cmd.w && !m1_target;
+}
 static volatile uint32_t m1_start;
 
 int Chassis_M1Test(int rpm,int compensated){
@@ -32,6 +40,7 @@ int Chassis_M1Test(int rpm,int compensated){
   for(int i=0;i<3;i++) data.pulse_peak[i]=0;
   m1_start=HAL_GetTick();
   m1_target=rpm;
+  quiet_ticks=0;
   accepted=1;
  }
  __enable_irq();
@@ -67,6 +76,7 @@ int Chassis_CommandAt(Twist v,uint32_t received){
  int fresh=now-received<CMD_TIMEOUT_MS;
  int accepted=stop || (ready && fresh && !expired);
  if(accepted){
+  if(!stop) quiet_ticks=0;
   m1_target=0;
   if(stop && fresh) expired=0;
   last_velocity=received;
@@ -370,4 +380,15 @@ void Chassis_Tick(void){
   data.duty[i]=Motor_Set(i,duty);
   data.ccr[i]=Motor_ReadPermille(i);
  }
+ int quiet=!moving && dt>=.005f && dt<=.015f;
+ for(int i=0;i<3;i++)
+  quiet=quiet && !data.target[i] && !data.duty[i] && !data.ccr[i] && fabsf(data.rpm[i])<4.f;
+ if(!quiet) quiet_ticks=0;
+ else if(quiet_ticks*CONTROL_MS<IMU_QUIET_MS) quiet_ticks++;
+ static StopFeedback monitor;
+ int valid=ros && !m1_target && !expired && now-last_velocity<CMD_TIMEOUT_MS &&
+           data.imu==IMU_OK && dt>=.005f && dt<=.015f;
+ for(int i=0;i<3;i++)
+  if(data.ccr[i]==2000 || (!moving && (data.duty[i] || data.ccr[i]))) valid=0;
+ StopFeedback_Step(&monitor,now,valid,v.x,v.y,v.w,data.rpm,data.gyro_z,data.stop_demand);
 }

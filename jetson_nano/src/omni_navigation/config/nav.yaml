@@ -1,76 +1,93 @@
-base_local_planner: dwa_local_planner/DWAPlannerROS
-base_global_planner: global_planner/GlobalPlanner
+# move_base 规划器与调度频率
+base_local_planner: dwa_local_planner/DWAPlannerROS  # 局部规划器，采样速度并检查轨迹
+base_global_planner: global_planner/GlobalPlanner    # 全局规划器，搜索起点到目标的路径
 GlobalPlanner:
-  use_grid_path: true
-  use_dijkstra: true
-  # Use integer start and goal cells for the grid traceback.
-  old_navfn_behavior: true
-  allow_unknown: false
-controller_frequency: 12.5
-planner_frequency: 1.0
-recovery_behavior_enabled: false
+  use_grid_path: true        # 沿栅格回溯路径
+  use_dijkstra: true         # 使用 Dijkstra 算法，关闭后使用 A*
+  old_navfn_behavior: true   # 按旧版 NavFn 的整数栅格坐标处理起点和终点
+  allow_unknown: false       # 禁止全局路径穿过未知区域
+controller_frequency: 12.5   # 局部速度指令频率（Hz），同时影响每周期可达的速度范围
+planner_frequency: 1.0       # 全局路径重规划频率（Hz）
+recovery_behavior_enabled: false  # 关闭 move_base 的自动脱困动作
+
 DWAPlannerROS:
-  # robot.launch applies NAV_SPEED and NAV_YAW_RATE within DWA's supported range.
-  # Keep this file ASCII for roslaunch subst_value on Melodic/Python 2.
-  use_dwa: true
-  # With 5 samples per axis, the first window from rest is
-  # {-0.48, -0.24, 0, 0.24, 0.48} m/s at 12.5 Hz. The 0.40 m/s
-  # floor excludes even the 0.24/0.24 diagonal when starting.
-  min_vel_trans: 0.40
-  min_vel_theta: 0.30
-  acc_lim_x: 6.0
-  acc_lim_y: 6.0
-  acc_lim_trans: 6.0
-  acc_lim_theta: 1.5
-  vx_samples: 5
-  vy_samples: 5
-  vth_samples: 13
-  forward_point_distance: 0.0
-  twirling_scale: 1.0
-  trans_stopped_vel: 0.03
-  theta_stopped_vel: 0.06
-  # At 0.40 m/s the preview spans 0.18 m, within two goal tolerances.
-  sim_time: 0.45
-  oscillation_reset_dist: 0.02
-  goal_distance_bias: 36.0
-  path_distance_bias: 18.0
-  xy_goal_tolerance: 0.10
-  yaw_goal_tolerance: 0.15
-  latch_xy_goal_tolerance: true
-  odom_topic: /odom
+  # 平移和旋转上限由 navigation.launch 读取 NAV_SPEED 和 NAV_YAW_RATE。
+  # 当前静止起步时每轴采样 0、±0.24、±0.48 m/s。两轴各取 0.24 时合速度约 0.34 m/s，
+  # 低于当前平移下限，因此首周期最小非零平移采样为 0.48 m/s。
+  use_dwa: true              # 只在一个控制周期内按加速度可达的速度范围中采样
+  min_vel_trans: 0.40        # 最小平移合速度（m/s），修改时同步 navigation.py 的 MIN_TRANS
+  min_vel_theta: 0.30        # 规划器的最小旋转速度幅值（rad/s），与平移下限联合判断
+  acc_lim_x: 6.0             # 车体前后方向加速度上限（m/s²）
+  acc_lim_y: 6.0             # 车体左右方向加速度上限（m/s²）
+  acc_lim_trans: 6.0         # 平移合加速度上限（m/s²）
+  acc_lim_theta: 1.5         # 绕竖直轴的角加速度上限（rad/s²）
+  vx_samples: 5              # 每周期前后速度采样数
+  vy_samples: 5              # 每周期横移速度采样数
+  vth_samples: 13            # 每周期角速度采样数
+  forward_point_distance: 0.0  # 轨迹评分点相对车体中心的前移距离（米）
+  twirling_scale: 1.0        # 旋转惩罚权重，越大越倾向减少旋转
+  trans_stopped_vel: 0.03    # 里程计平移分量的停车判定阈值（m/s）
+  theta_stopped_vel: 0.06    # 里程计角速度的停车判定阈值（rad/s）
+  sim_time: 0.45             # 每条候选轨迹向前模拟的时长（秒），以 0.40 m/s 行驶约 0.18 米
+  oscillation_reset_dist: 0.02  # 移动多远后可解除来回摆动限制（米）
+  goal_distance_bias: 36.0   # 目标距离权重，越大越倾向靠近局部目标
+  path_distance_bias: 18.0   # 路径距离权重，越大越倾向贴近全局路径
+  xy_goal_tolerance: 0.10    # 到达目标的位置允许误差（米）
+  yaw_goal_tolerance: 0.15   # 到达目标的航向允许误差（弧度）
+  latch_xy_goal_tolerance: true  # 进入位置容差后锁定位置达标状态，转向时不再反复追点
+  odom_topic: /odom          # 读取底盘实际速度的里程计话题
+
+# 两张代价地图的 robot_radius 均由 navigation.launch 传入，与目标净空检查共用。
 global_costmap:
-  global_frame: map
-  robot_base_frame: base_link
-  robot_radius: $(arg radius)
-  track_unknown_space: true
-  transform_tolerance: 0.6
-  update_frequency: 2.0
-  publish_frequency: 1.0
-  resolution: 0.05
-  rolling_window: false
+  global_frame: map           # 在固定地图坐标系内规划全局路径
+  robot_base_frame: base_link # 车体中心坐标系
+  track_unknown_space: true   # 区分未知区域与已确认的空闲区域
+  transform_tolerance: 0.6    # 允许的车体坐标变换延迟（秒）
+  update_frequency: 2.0       # 内部代价地图更新频率（Hz）
+  publish_frequency: 1.0      # 向外发布代价地图的频率（Hz）
+  resolution: 0.05            # 栅格边长（米），静态层可按载入的地图调整
+  rolling_window: false       # 固定地图范围，不跟随车辆移动
   plugins:
-    - {name: static_layer, type: "costmap_2d::StaticLayer"}
-    - {name: obstacles, type: "costmap_2d::ObstacleLayer"}
-    - {name: inflation, type: "costmap_2d::InflationLayer"}
+    - {name: static_layer, type: "costmap_2d::StaticLayer"}  # 从已保存的静态地图读取障碍物
+    - {name: obstacles, type: "costmap_2d::ObstacleLayer"}   # 叠加实时雷达观测
+    - {name: inflation, type: "costmap_2d::InflationLayer"} # 提高障碍物附近的通行代价
   obstacles:
-    observation_sources: laser
-    laser: {topic: /scan, data_type: LaserScan, marking: true, clearing: true, expected_update_rate: 0.45, obstacle_range: 3.0, raytrace_range: 3.5}
-  inflation: {inflation_radius: 0.10, cost_scaling_factor: 7.0}
+    observation_sources: laser  # 障碍物观测源，名称对应下方的 laser 配置
+    laser:
+      topic: /scan              # 雷达扫描话题
+      data_type: LaserScan      # 二维激光扫描消息类型
+      marking: true             # 用激光命中点标记障碍物
+      clearing: true            # 沿激光射线清除已消失的障碍物
+      expected_update_rate: 0.45  # 允许的最长观测间隔（秒），超时后该数据源视为过期
+      obstacle_range: 3.0       # 标记障碍物的最远距离（米），与导航目标检查范围对应
+      raytrace_range: 3.5       # 沿射线清除障碍物的最远距离（米）
+  inflation:
+    inflation_radius: 0.10      # 从障碍物向外计算的膨胀半径（米）
+    cost_scaling_factor: 7.0    # 膨胀代价的衰减系数，越大则代价随距离下降越快
+
 local_costmap:
-  global_frame: odom
-  robot_base_frame: base_link
-  robot_radius: $(arg radius)
-  transform_tolerance: 0.6
-  update_frequency: 6.0
-  publish_frequency: 1.0
-  resolution: 0.05
-  rolling_window: true
-  width: 4.0
-  height: 4.0
+  global_frame: odom          # 在连续的里程计坐标系内进行局部避障
+  robot_base_frame: base_link # 车体中心坐标系
+  transform_tolerance: 0.6    # 允许的车体坐标变换延迟（秒）
+  update_frequency: 6.0       # 内部代价地图更新频率（Hz）
+  publish_frequency: 1.0      # 向外发布代价地图的频率（Hz）
+  resolution: 0.05            # 栅格边长（米）
+  rolling_window: true        # 局部窗口随车移动
+  width: 4.0                  # 窗口沿 X 轴的宽度（米）
+  height: 4.0                 # 窗口沿 Y 轴的高度（米）
   plugins:
-    - {name: obstacles, type: "costmap_2d::ObstacleLayer"}
-    - {name: inflation, type: "costmap_2d::InflationLayer"}
+    - {name: obstacles, type: "costmap_2d::ObstacleLayer"}   # 根据雷达观测更新局部障碍物
+    - {name: inflation, type: "costmap_2d::InflationLayer"} # 提高障碍物附近的通行代价
   obstacles:
-    observation_sources: laser
-    laser: {topic: /scan, data_type: LaserScan, marking: true, clearing: true, expected_update_rate: 0.45, obstacle_range: 3.0, raytrace_range: 3.5}
-  inflation: {inflation_radius: 0.10, cost_scaling_factor: 7.0}
+    observation_sources: laser  # 障碍物观测源，名称对应下方的 laser 配置
+    laser:
+      topic: /scan              # 雷达扫描话题
+      data_type: LaserScan      # 二维激光扫描消息类型
+      marking: true             # 用激光命中点标记障碍物
+      clearing: true            # 沿激光射线清除已消失的障碍物
+      expected_update_rate: 0.45  # 允许的最长观测间隔（秒），超时后该数据源视为过期
+      obstacle_range: 3.0       # 标记障碍物的最远距离（米），与导航目标检查范围对应
+      raytrace_range: 3.5       # 沿射线清除障碍物的最远距离（米）
+  inflation:
+    inflation_radius: 0.10      # 从障碍物向外计算的膨胀半径（米）
+    cost_scaling_factor: 7.0    # 膨胀代价的衰减系数，越大则代价随距离下降越快

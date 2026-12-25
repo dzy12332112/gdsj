@@ -12,3 +12,9 @@ trap 'rm -rf "$out"' EXIT
 "$out/test" m2stall
 "$out/test" m2positive
 "$out/test" m1low
+"$out/test" brake
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -DIMU_FREERTOS=1 \
+  -Itests/host -Itests/host/rtos -ICore/Inc -IRTOS tests/host/test_imu_rtos.c -lm -o "$out/imu"
+"$out/imu"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -ICore/Inc tests/host/test_stop_feedback.c -lm -o "$out/stop"
+"$out/stop"

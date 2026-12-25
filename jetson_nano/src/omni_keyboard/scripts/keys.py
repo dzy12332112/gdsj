@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# coding: utf-8
 import curses, json, math, os, rospy, signal, threading, time
 from collections import deque
 from geometry_msgs.msg import Twist
@@ -6,6 +7,7 @@ from nav_msgs.msg import Odometry
 from std_msgs.msg import String
 
 clock = getattr(time, 'monotonic', lambda: os.times()[4])
+# 建图键盘模式由启动脚本开启，记录对应 RViz 的进程号以便在窗口退出时停车。
 mapping = os.environ.get('OMNI_MAPPING_KEYS') == '1'
 rviz_pid = int(os.environ.get('OMNI_MAPPING_RVIZ_PID') or 0) if mapping else 0
 
@@ -115,8 +117,7 @@ def bounded(value, limit):
 
 class LineAssist(object):
     """Hold the starting line for manual cardinal moves in odom coordinates."""
-    # On this load lateral travel loses about 0.10-0.16 m of forward
-    # displacement per metre left, relative to encoder odometry.
+    # 仅在下位机未接管直线纠偏时使用。每横移 1 米补偿的纵向偏移量（米）。
     SIDE_SHEAR = .11
 
     def __init__(self):
@@ -136,6 +137,7 @@ class LineAssist(object):
             if key:
                 self.reset()
             return requested
+        # 位姿延迟达到 0.18 秒就停用纠偏。按键间隔达到 0.70 秒重建参考线，超过 0.20 秒重启加速。
         if pose is None or not 0 <= now-pose[0] < .18:
             self.reset()
             return requested
@@ -161,22 +163,22 @@ class LineAssist(object):
         angle = math.atan2(math.sin(yaw-h), math.cos(yaw-h))
         self.errors = (angle, cross)
 
-        # Ease the initial wheel-speed step while retaining the selected cruise.
+        # 起步限速从 0.20 m/s 开始，以 1.5 m/s² 提高至键盘选定速度。
         cruise = min(speed, .20+1.5*(now-self.started))
-        # Hold the line in the original frame, then rotate into base_link.
-        # Keep the translational norm constant while correcting cross track.
+        # 横向纠偏增益 1.45，修正速度不超过 0.05 m/s 和当前速度的 13%，转向修正限幅 0.16 弧度。
         lateral = bounded(-1.45*cross, min(.050, .13*cruise))
         steer = bounded(math.atan2(lateral, cruise)-angle, .16) - math.atan(shear)
         cs, sn = math.cos(steer), math.sin(steer)
+        # 航向误差增益 3.3，角速度阻尼增益 0.38。IMU 不可用时保留 45% 的修正量。
         correction = -3.3*angle-.38*rate
         if shear and imu_ok:
-            # M1 reaches rolling speed earlier. Fade as the other wheels
-            # catch up, and leave any opposite yaw to the feedback loop.
+            # 横移起步时额外补偿 M1 抢先转动造成的偏航，最多 0.18 rad/s，0.35 秒内淡出。
             start = max(0., 1.-(now-self.started)/.35)
             if uy*angle >= -.01 and uy*rate >= -.05:
                 correction -= uy*min(.18, .45*cruise)*start
         if not imu_ok:
             correction *= .45
+        # 纠偏角速度上限取 0.60 rad/s 和平移速度数值的 1.25 倍中较小者。
         turn = bounded(correction, min(.60, 1.25*cruise))
         return cruise*(ux*cs-uy*sn), cruise*(uy*cs+ux*sn), turn
 
@@ -276,14 +278,14 @@ def run(win):
         curses.flushinp()
     exit_help = 'Ctrl+C save & exit' if mapping else 'Ctrl+C exit'
     win.addstr("W/S forward/back  A/D left/right  Q CW  E CCW  Z/C diagonals\n+/- speed  [/] yaw rate  SPACE stop  %s\n" % exit_help)
-    # Integer steps avoid drift when adjusting the setpoint repeatedly.
+    # 键盘默认平移 10 档（0.50 m/s），旋转 16 档（1.6 rad/s），独立于导航速度设置。
     linear_steps, yaw_steps = 10, 16
     assist = LineAssist()
     last_draw = None
     last_key = None
     armed = 0
 
-    # ROS base_link axes. The serial bridge alone handles STM32 polarity.
+    # 按键对应前进、左移、逆时针三个方向的系数，斜向两轴各取约 0.707。
     keys = dict(w=(1,0,0),s=(-1,0,0),a=(0,1,0),d=(0,-1,0),
                 q=(0,0,-1),e=(0,0,1),z=(.707,.707,0),c=(.707,-.707,0))
     while not rospy.is_shutdown():
@@ -312,6 +314,7 @@ def run(win):
         # explicit stop after synchronization can arm this keyboard again.
         received, syncing, generation = feedback.connection
         status = feedback.status
+        # 诊断反馈中断 0.25 秒即锁定运动，重连后须按空格解锁。
         if not 0 <= clock()-received < .25:
             armed = None
             status = 'STOP: chassis offline. Reconnecting...'
@@ -333,6 +336,7 @@ def run(win):
             linear_steps=max(0, linear_steps + (1 if ch!='-' else -1))
         if ch in ('[',']'):
             yaw_steps=max(0, yaw_steps + (1 if ch==']' else -1))
+        # 加减键每档 0.05 m/s，左右方括号键每档 0.1 rad/s，两者最低均为零。
         speed, yaw = linear_steps/20.0, yaw_steps/10.0
         x,y,w=keys.get(ch,(0,0,0))
         m=Twist()

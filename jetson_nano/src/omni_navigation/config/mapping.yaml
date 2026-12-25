@@ -1,15 +1,16 @@
-base_frame: base_link
-odom_frame: odom
-map_frame: map
-maxRange: 10.0
-maxUrange: 8.0
-linearUpdate: 0.12
-angularUpdate: 0.12
-temporalUpdate: 1.0
-map_update_interval: 2.0
-xmin: -10.0
-ymin: -10.0
-xmax: 10.0
-ymax: 10.0
-delta: 0.05
-particles: 30
+# GMapping 激光建图
+base_frame: base_link     # 车体坐标系
+odom_frame: odom          # 里程计坐标系
+map_frame: map            # 输出地图坐标系
+maxRange: 10.0            # 激光读数的最大有效距离（米），超出则丢弃
+maxUrange: 8.0            # 用于建图的最大距离（米），更远的有效读数只更新沿途空闲区域
+linearUpdate: 0.12        # 触发扫描匹配的累计平移距离（米）
+angularUpdate: 0.12       # 触发扫描匹配的累计转角（弧度）
+temporalUpdate: 1.0       # 触发扫描匹配的时间间隔（秒），负值关闭时间触发
+map_update_interval: 2.0  # 重新生成并发布地图的最小间隔（秒）
+xmin: -10.0               # 初始地图 X 轴下界（米）
+ymin: -10.0               # 初始地图 Y 轴下界（米）
+xmax: 10.0                # 初始地图 X 轴上界（米）
+ymax: 10.0                # 初始地图 Y 轴上界（米）
+delta: 0.05               # 地图每个栅格的边长（米）
+particles: 30             # 跟踪车辆轨迹的粒子数量

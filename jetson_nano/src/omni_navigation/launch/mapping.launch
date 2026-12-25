@@ -1,4 +1,5 @@
 <launch>
+  <!-- GMapping 使用 mapping.yaml 中的雷达量程、更新条件和地图分辨率。 -->
   <node pkg="gmapping" type="slam_gmapping" name="slam_gmapping">
     <rosparam file="$(find omni_navigation)/config/mapping.yaml"/>
   </node>

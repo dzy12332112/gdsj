@@ -17,6 +17,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 
 clock = getattr(time, 'monotonic', lambda: os.times()[4])
+# 三轴零速串口帧，依次为前后、横移（m/s）和旋转（rad/s）。
 ZERO = b'V,0,0,0\n'
 PORT_ERRORS = (serial.SerialException, IOError, OSError, select.error)
 try:
@@ -66,6 +67,7 @@ def velocity_frame(v):
     for a in v:
         if not finite(a):
             raise ValueError("non-finite command")
+        # 速度字段优先保留五位小数，串口协议每个字段最多容纳九位数字。
         field = '%.5f' % a
         if len(field.lstrip('-').replace('.', '')) > 9:
             # Use shorter fractional precision only for wider integer fields.
@@ -197,6 +199,7 @@ class Bridge(object):
         with self.lock:
             if self.port is not None and not self.syncing and (self.control_ready or zero):
                 now = clock()
+                # 运动指令间隔达到 0.16 秒，或里程计、诊断数据任一过期（0.25 秒）时发零速。
                 if zero:
                     self.needs_zero = False
                 elif self.last_motion is not None and now-self.last_motion >= .16:
@@ -210,7 +213,7 @@ class Bridge(object):
                     self.last_motion = None if zero or frame == ZERO else now
 
     def expire_motion(self):
-        # Independent of callbacks and simulated ROS time. Never resend motion.
+        # 用独立时钟检查 0.16 秒的指令超时，早于下位机 200 毫秒的看门狗。
         with self.lock:
             if self.last_motion is not None and clock()-self.last_motion >= .16:
                 self.needs_zero = True
@@ -283,6 +286,7 @@ class Bridge(object):
         dt = (now - self.last).to_sec() if self.last is not None else 0
         self.last = now
         # 中点法将车体速度转到里程计坐标系，断线期间不外推
+        # 只积分间隔小于 0.25 秒的有效里程计数据，避免跨断线时段推算位移。
         if 0 < dt < 0.25:
             a = self.yaw + 0.5 * wz * dt
             self.x += (vx * math.cos(a) - vy * math.sin(a)) * dt
@@ -332,10 +336,12 @@ class Bridge(object):
                 raise serial.SerialException('missing or frozen chassis feedback')
 
     def run(self):
+        # 串口重连初始等待 0.5 秒，连续失败时加倍，最长 2 秒。
         delay = .5
         while not rospy.is_shutdown():
             port = None
             try:
+                # 底盘串口波特率 115200，读超时 0.05 秒，写超时 0.1 秒，独占打开。
                 port = serial.Serial(self.path, 115200, timeout=.05, write_timeout=.1,
                                      exclusive=True)
                 with self.lock:

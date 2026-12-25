@@ -260,6 +260,14 @@ void Serial_Task(void){
    if(used<=0 || used>=(int)sizeof odom-n) return;
    n+=used;
   }
+  // Keep the original complete frame when optional telemetry would push
+  // the transmission beyond the 50 ms budget at 115200 baud.
+  if(n<550){
+   used=snprintf(odom+n-1,sizeof odom-n+1,",ir=%u,bs=%d/%d/%d\n",
+      MPU6050_Recoveries(),r.stop_demand[0],r.stop_demand[1],r.stop_demand[2]);
+   if(used>0 && n-1+used<570) n+=used-1;
+   else odom[n-1]='\n';
+  }
   if(n>0 && n<(int)sizeof odom) HAL_UART_Transmit_IT(&ROS_UART,(uint8_t*)odom,n);
  }
  if(DBG_UART.gState==HAL_UART_STATE_READY){

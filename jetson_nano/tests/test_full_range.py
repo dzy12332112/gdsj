@@ -388,7 +388,10 @@ class FullRange(unittest.TestCase):
         cfg = NS(min={'min_vel_x':-9.,'min_vel_y':-8.},
                  max={'max_vel_trans':12.,'max_vel_x':9.,'max_vel_y':8.,'max_vel_theta':25.})
         expected = dict(cfg.min,**cfg.max)
-        self.assertEqual(set(expected),{p.get('name').split('/')[1] for p in params})
+        names = {'DWAPlannerROS/'+key for key in expected}
+        radii = {'global_costmap/robot_radius', 'local_costmap/robot_radius'}
+        self.assertCountEqual((p.get('name') for p in params), names | radii)
+        params = [p for p in params if p.get('name') in names]
         for p in params:
             key=p.get('command').split()[-1]
             self.assertEqual(p.get('name'), 'DWAPlannerROS/'+key)

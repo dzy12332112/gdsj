@@ -2,6 +2,8 @@
 # coding: utf-8
 """Melodic/Noetic integration test. Private master, synthetic room, no device nodes."""
 from __future__ import print_function, division
+import glob
+import json
 import math
 import os
 import shutil
@@ -92,23 +94,29 @@ def simulate():
                      (int((now-mcu_start)*1000), u, v, w))
         if now-last_scan >= .115 and phase != 'lost_scan':
             last_scan = now
-            # The N10 timestamps the first ray. Deliver the preceding sweep
-            # with its original pose and stamp, including after a scan loss.
+            # N10 timestamps the first ray and publishes a reversed full turn.
+            # Synthesize the sweep from the previous pose to the current one.
             if pending_scan is not None:
-                scan.publish(pending_scan)
-            s = LaserScan()
-            s.header.frame_id, s.header.stamp = 'laser_link', o.header.stamp
-            s.angle_min, s.angle_increment = 0., math.pi/280
-            s.angle_max = 559*s.angle_increment
-            s.range_min, s.range_max = .12, 10.
-            lx, ly = x + .03*math.cos(yaw), y + .03*math.sin(yaw)
-            for i in range(560):
-                a = yaw + i*s.angle_increment
-                c, b = math.cos(a), math.sin(a)
-                dx = ((2.95 if c > 0 else -1.95)-lx)/c if abs(c) > 1e-6 else 1e6
-                dy = ((2.45 if b > 0 else -1.45)-ly)/b if abs(b) > 1e-6 else 1e6
-                s.ranges.append(min(dx, dy))
-            pending_scan = s
+                stamp, x0, y0, yaw0 = pending_scan
+                s = LaserScan()
+                s.header.frame_id, s.header.stamp = 'laser_link', stamp
+                s.scan_time = (o.header.stamp-stamp).to_sec()
+                s.time_increment = s.scan_time/560
+                s.angle_min, s.angle_increment = 0., math.pi/280
+                s.angle_max = 560*s.angle_increment
+                s.range_min, s.range_max = .12, 10.
+                for i in range(561):
+                    f = (560-i)/560.
+                    h = yaw0+f*(yaw-yaw0)
+                    lx = x0+f*(x-x0)+.03*math.cos(h)
+                    ly = y0+f*(y-y0)+.03*math.sin(h)
+                    a = h+i*s.angle_increment
+                    c, b = math.cos(a), math.sin(a)
+                    dx = ((2.95 if c > 0 else -1.95)-lx)/c if abs(c) > 1e-6 else 1e6
+                    dy = ((2.45 if b > 0 else -1.45)-ly)/b if abs(b) > 1e-6 else 1e6
+                    s.ranges.append(min(dx, dy))
+                scan.publish(s)
+            pending_scan = o.header.stamp, x, y, yaw
         state = status[-1] if status else ''
         ready = '| READY |' in state
         previous = phase
@@ -163,8 +171,14 @@ def simulate():
         elif phase == 'reboot' and now-since > 1.:
             assert not any(commands[-1]) and 'set 2D Pose Estimate' in state, state
             speeds = [math.hypot(a,b) for a,b,_ in commands if a or b]
-            assert speeds and speeds[0] >= .48-1e-6, speeds
-            assert min(speeds) >= .40 and 1.0 < max(speeds) <= 1.50, speeds
+            assert speeds and abs(speeds[0]-.48) < 1e-6, speeds
+            # The norm of a diagonal scaled to 0.40 may round one ulp below it.
+            assert min(speeds) >= .40-1e-12 and .48 < max(speeds) <= .70+1e-9, speeds
+            assert max(abs(cmd[2]) for cmd in commands) <= .60+1e-9, commands
+            for name, field, limit in [('max_trans','max_vel_trans',.70),
+                                       ('max_yaw_rate','max_vel_theta',.60)]:
+                assert abs(rospy.get_param('/navigation/'+name)-limit) < 1e-6
+                assert abs(rospy.get_param('/move_base/DWAPlannerROS/'+field)-limit) < 1e-6
             # In the empty room the planner must not trace repeated loops.
             assert paths and all(length <= 1.5*direct+.15 for direct, length in paths), paths
             for param in ('navigation/radius', 'move_base/global_costmap/robot_radius',
@@ -174,6 +188,14 @@ def simulate():
                 assert abs(rospy.get_param('/'+param)-.10) < 1e-5, param
             print('Translation m/s: first %.3f min %.3f max %.3f' %
                   (speeds[0], min(speeds), max(speeds)))
+            with open(glob.glob(os.path.join(os.environ['OMNI_LOG_DIR'], 'nav_drive_*.jsonl'))[0]) as f:
+                traces = [json.loads(line) for line in f if line.endswith('\n')]
+            moving = [r for r in traces if r['command'] and any(r['command'])]
+            compensated = [r for r in moving if r['sweep_motion'] and
+                           any(abs(d) > .01 for d in r['sweep_motion'][:3])]
+            assert compensated, 'no moving scan was compensated'
+            print('Moving feedback with deskew: %d/%d, minimum match %.1f%%' %
+                  (len(compensated), len(moving), 100*min(r['match'] for r in compensated)))
             print('PASS: localization, scan loss, cancel, XY+yaw arrival, MCU restart')
             return
         if phase != previous:

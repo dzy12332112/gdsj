@@ -2,6 +2,7 @@
 set -eo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 root=$PWD
+# OMNI_WS 指定 Catkin 工作空间，默认使用本脚本所在目录。
 ws=${OMNI_WS:-$root}
 nav=$root/src/omni_navigation
 if [[ $1 == diag ]]; then
@@ -12,8 +13,10 @@ if [[ $1 == diag ]]; then
  fi
  exec python3 "$root/src/omni_chassis/scripts/check_uart.py" "$port"
 fi
+# 第一个参数选择工作模式，默认建图。BASE_PORT 接底盘，LASER_PORT 接雷达。
 mode=${1:-mapping}
 export BASE_PORT=${BASE_PORT:-/dev/ttyUSB0} LASER_PORT=${LASER_PORT:-/dev/ttyACM0}
+# MAP 指定地图路径。ROS_DISTRO 选择 ROS 版本，默认 Melodic。
 map=${MAP:-$nav/maps/site.yaml}
 d=${ROS_DISTRO:-melodic}
 py=python
@@ -84,9 +87,10 @@ case "$mode" in
    map=$("$py" -B "$nav/scripts/nav_map.py")
    echo "Map: $map"
    if [[ $mode == nav ]]; then
-     echo "DWA: 0.40 to ${NAV_SPEED:-1.50} m/s, start >=0.48 m/s from rest, ${NAV_YAW_RATE:-0.60} rad/s, radius ${ROBOT_RADIUS:-0.10} m"
+     # 这里只显示启动信息。速度上限在 dwa_bound.py 中读取，车体半径在 robot.launch 中读取。
+     echo "DWA: 0.40 to ${NAV_SPEED:-0.70} m/s, launch cap 0.48 m/s, ${NAV_YAW_RATE:-0.60} rad/s, radius ${ROBOT_RADIUS:-0.10} m"
    fi
-   # The Jetson may have started before the motor controller.
+   # PORT_WAIT 为等待底盘和雷达串口就绪的最长时间（整秒）。
    wait_s=${PORT_WAIT:-30}
    [[ $wait_s =~ ^[0-9]+$ ]] || { echo 'PORT_WAIT must be whole seconds'; exit 2; }
    end=$((SECONDS + 10#$wait_s))

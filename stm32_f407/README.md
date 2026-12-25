@@ -18,7 +18,7 @@
 
 ## 编译与确认
 
-1. 可直接使用本次 Keil 编译的 [FreeRTOS HEX](firmware/car_track5_side2_rtos.hex)。烧录后核对 `track=5,side=2` 和 `rtos=1`。若使用工程目录中的旧文件，请先重建。
+1. [IMU 自动恢复与停车反馈版](firmware/car_track5_side2_imu_recovery_rtos.hex)基于本目录 `track=5,side=2`，新增 `ir` 和 `bs` 诊断。详见 [IMU 恢复](RTOS/README.md)和[停车说明](STOP.md)。[此前的 side=2 固件](firmware/car_track5_side2_rtos.hex)不含本次功能。实车记录为 `side=1`，与本目录的横移起步逻辑有差异。使用工程目录中的旧文件前请先重建。
 2. Keil 打开 `MDK-ARM/guangdiansheji.uvprojx`，重建目标 `guangdiansheji`，默认启用 [FreeRTOS IMU 采样](RTOS/README.md)。运行 `flash_uart.bat` 也会先全量重建，按 `UART烧录说明.md` 进行。使用 ARM GCC 时，运行 `./build.ps1 -ImuRtos`，输出 `build/car_imu_rtos.hex`。不带参数时仍生成原主循环版本 `build/car.hex`。
 3. 关闭运动指令源，保持静止并核对板端 D 帧中的 `fw=full1`、`m2rev=12`、`gcal=3`、`lift=0`、`rtos=1`（Keil 默认）、`wd=200/0`、`fault=0` 和 `ccr=0/0/0`。Jetson 端可用 `bash run.sh diag`。若仍显示 `fw=cal3`，板上仍为旧版。
 4. 先以零速与小指令检查三个轮子的方向、编码器和独立断电，再验证发送有效零速帧后控制目标和 PWM 归零。机械停车还取决于惯性和驱动器。
