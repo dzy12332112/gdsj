@@ -1,0 +1,24 @@
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Frame Rate: 5
+  Displays:
+    - {Class: "rviz/Map", Name: Map, Topic: /map, Enabled: true}
+    - {Class: "rviz/LaserScan", Name: Laser, Topic: /scan, Enabled: true}
+    - {Class: "rviz/TF", Name: TF, Enabled: true}
+    - {Class: "rviz/Path", Name: Plan, Topic: /move_base/GlobalPlanner/plan, Enabled: true}
+  Tools:
+    - Class: rviz/MoveCamera
+    - Class: rviz/SetInitialPose
+      Topic: /initialpose
+    - Class: rviz/SetGoal
+      Topic: /move_base_simple/goal
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Scale: 48
+Window Geometry:
+  X: 12
+  Y: 40
+  Width: 966
+  Height: 730

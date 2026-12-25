@@ -1,0 +1,15 @@
+/build/
+/devel/
+/install/
+/.catkin_workspace
+/src/CMakeLists.txt
+/src/n10/
+/maps
+/src/omni_navigation/maps/room_*.yaml
+/src/omni_navigation/maps/room_*.pgm
+/src/omni_navigation/maps/mapping_*.yaml
+/src/omni_navigation/maps/mapping_*.pgm
+/logs/*
+!/logs/history/
+__pycache__/
+*.py[cod]

@@ -1,0 +1,13 @@
+base_frame_id: base_link
+global_frame_id: map
+odom_frame_id: odom
+odom_model_type: omni
+laser_model_type: likelihood_field
+min_particles: 150
+max_particles: 1200
+update_min_d: 0.05
+update_min_a: 0.08
+resample_interval: 1
+laser_max_beams: 60
+laser_max_range: 8.0
+save_pose_rate: -1.0

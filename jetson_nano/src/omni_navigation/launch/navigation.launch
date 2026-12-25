@@ -1,0 +1,31 @@
+<launch>
+  <arg name="mode" default="nav"/>
+  <arg name="map"/>
+  <arg name="radius" default="$(optenv ROBOT_RADIUS 0.10)"/>
+  <arg name="amcl_tolerance" default="0.5"/>
+  <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
+  <node pkg="map_server" type="map_server" name="map_server" args="&quot;$(arg map)&quot;" required="true"/>
+  <node pkg="amcl" type="amcl" name="amcl" required="true" clear_params="true">
+    <param name="transform_tolerance" value="$(arg amcl_tolerance)"/>
+    <rosparam file="$(find omni_navigation)/config/amcl.yaml"/>
+  </node>
+  <node pkg="omni_navigation" type="navigation.py" name="navigation" required="true" output="screen">
+    <param name="navigate" value="$(eval arg('mode') == 'nav')"/>
+    <param name="radius" value="$(arg radius)"/>
+    <param name="amcl_tolerance" value="$(arg amcl_tolerance)"/>
+    <param name="min_match" value="0.40"/>
+    <param name="max_xy_std" value="0.25"/>
+    <param name="max_yaw_std" value="0.30"/>
+  </node>
+  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen" clear_params="true">
+    <remap from="/cmd_vel" to="/navigation/planner_cmd"/>
+    <remap from="/move_base_simple/goal" to="/navigation/unused_simple_goal"/>
+    <rosparam file="$(find omni_navigation)/config/nav.yaml" subst_value="true"/>
+    <param name="DWAPlannerROS/max_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_x"/>
+    <param name="DWAPlannerROS/min_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; min_vel_x"/>
+    <param name="DWAPlannerROS/max_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_y"/>
+    <param name="DWAPlannerROS/min_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; min_vel_y"/>
+    <param name="DWAPlannerROS/max_vel_trans" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_trans"/>
+    <param name="DWAPlannerROS/max_vel_theta" type="double" command="$(arg ros_python) &quot;$(find omni_navigation)/scripts/dwa_bound.py&quot; max_vel_theta"/>
+  </node>
+</launch>

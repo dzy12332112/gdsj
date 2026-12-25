@@ -1,0 +1,44 @@
+<launch>
+  <arg name="mode" default="mapping"/>
+  <arg name="map" default=""/>
+  <arg name="radius" default="$(optenv ROBOT_RADIUS 0.10)"/>
+  <arg name="amcl_tolerance" default="0.5"/>
+  <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
+  <!-- The bridge reopens its own port. Keep the map alive even on a process crash. -->
+  <node pkg="omni_chassis" type="chassis_node.py" name="chassis" respawn="true" respawn_delay="2" output="screen">
+    <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
+    <remap if="$(eval arg('mode') == 'nav')" from="/cmd_vel" to="/navigation/cmd_vel"/>
+  </node>
+  <!-- base_link origin at the ground projection of the mass center.
+       Metres, X forward, Y left, Z up. IMU height has not been measured. -->
+  <node pkg="tf2_ros" type="static_transform_publisher" name="laser_tf"
+    args="$(optenv LASER_POSE 0.03 0 0.15 0 0 0) base_link laser_link"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="imu_tf"
+    args="$(optenv IMU_POSE -0.07 0.03 0 0 0 0) base_link imu_link"/>
+  <node pkg="lslidar_driver" type="lslidar_driver_node" name="lslidar_driver_node" output="screen" required="true">
+    <param name="serial_port" value="$(optenv LASER_PORT /dev/ttyACM0)"/>
+    <rosparam>
+      lidar_name: N10
+      interface_selection: serial
+      frame_id: laser_link
+      scan_topic: scan
+      angle_disable_min: 0.0
+      angle_disable_max: 0.0
+      min_range: 0.12
+      max_range: 10.0
+      pubScan: true
+      pubPointCloud2: false
+      use_gps_ts: false
+      compensation: false
+      high_reflection: false
+    </rosparam>
+  </node>
+  <include if="$(eval arg('mode') == 'mapping')" file="$(find omni_navigation)/launch/mapping.launch"/>
+  <include if="$(eval arg('mode') in ['amcl', 'nav'])" file="$(find omni_navigation)/launch/navigation.launch">
+    <arg name="mode" value="$(arg mode)"/>
+    <arg name="map" value="$(arg map)"/>
+    <arg name="radius" value="$(arg radius)"/>
+    <arg name="amcl_tolerance" value="$(arg amcl_tolerance)"/>
+    <arg name="ros_python" value="$(arg ros_python)"/>
+  </include>
+</launch>

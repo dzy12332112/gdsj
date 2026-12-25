@@ -1,32 +1,39 @@
 #!/usr/bin/env bash
 set -eo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$(readlink -f "$0")")"
 root=$PWD
+ws=${OMNI_WS:-$root}
+nav=$root/src/omni_navigation
 if [[ $1 == diag ]]; then
  port=${BASE_PORT:-/dev/ttyUSB0}
  if fuser "$port" >/dev/null 2>&1; then
-  source "${OMNI_WS:-$HOME/omni_nano_ws}/devel/setup.bash"
+  source "$ws/devel/setup.bash"
   exec rostopic echo /chassis/diag
  fi
- exec python3 "$root/check_uart.py" "$port"
+ exec python3 "$root/src/omni_chassis/scripts/check_uart.py" "$port"
 fi
 mode=${1:-mapping}
 export BASE_PORT=${BASE_PORT:-/dev/ttyUSB0} LASER_PORT=${LASER_PORT:-/dev/ttyACM0}
-map=${MAP:-$root/maps/site.yaml}
-ws=${OMNI_WS:-$HOME/omni_nano_ws}
+map=${MAP:-$nav/maps/site.yaml}
 d=${ROS_DISTRO:-melodic}
 py=python
 if [[ $d == noetic ]]; then py=python3; fi
-if [[ $mode == maps ]]; then exec "$py" -B nav_map.py --list; fi
+if [[ $mode == maps ]]; then exec "$py" -B "$nav/scripts/nav_map.py" --list; fi
 source "/opt/ros/$d/setup.bash"
 if [[ $mode == install ]]; then
+ mkdir -p "$nav/maps"
+ if [[ ! -e maps && ! -L maps ]]; then ln -s src/omni_navigation/maps maps; fi
+ if [[ ! maps -ef "$nav/maps" ]]; then
+   echo "Existing maps directory: $root/maps. Preserve and migrate its YAML/PGM pairs to $nav/maps before installing." >&2
+   exit 1
+ fi
  sudo apt-get update
  sudo apt-get install -y git psmisc libpcap-dev "$py-serial" "$py-rospkg" "$py-yaml" ros-$d-{gmapping,navigation,dwa-local-planner,pcl-ros,pcl-conversions,diagnostic-updater,tf,tf2-ros}
  mkdir -p "$ws/src"
- for pkg in omni_chassis omni_keyboard; do
-   chmod +x ros/$pkg/scripts/*.py
-   if [[ ! -e "$ws/src/$pkg" ]]; then ln -s "$root/ros/$pkg" "$ws/src/$pkg"; fi
-   [[ "$(readlink -f "$ws/src/$pkg")" == "$root/ros/$pkg" ]] || { echo "Package conflict: $pkg"; exit 1; }
+ for pkg in omni_chassis omni_keyboard omni_navigation; do
+   chmod +x "$root/src/$pkg/scripts/"*.py
+   if [[ ! -e "$ws/src/$pkg" && ! -L "$ws/src/$pkg" ]]; then ln -s "$root/src/$pkg" "$ws/src/$pkg"; fi
+   [[ "$(readlink -f "$ws/src/$pkg")" == "$root/src/$pkg" ]] || { echo "Package conflict: $pkg"; exit 1; }
  done
  cd "$ws"
  [[ -d src/n10 ]] || git clone --depth 1 -b N10_V1.0 https://github.com/Lslidar/Lslidar_ROS1_driver.git src/n10
@@ -52,22 +59,32 @@ case "$mode" in
    exec rosservice call /chassis/recover
    ;;
  key) exec rosrun omni_keyboard keys.py ;;
- save) mkdir -p "$(dirname "$map")"; exec rosrun map_server map_saver -f "${map%.yaml}" ;;
- rviz) exec rviz -d "$root/robot.rviz" ;;
+ save)
+   # A basename makes map_saver write a portable, relative image path.
+   mkdir -p "$(dirname "$map")"
+   cd "$(dirname "$map")"
+   exec rosrun map_server map_saver -f "$(basename "${map%.yaml}")"
+   ;;
+ rviz) exec rviz -d "$nav/rviz/robot.rviz" ;;
  nav-check)
-   if timeout 4 rosnode list 2>/dev/null | grep -x /navigation >/dev/null; then
+   nodes=$(timeout 4 rosnode list 2>/dev/null || true)
+   if grep -qx /navigation <<<"$nodes"; then
      exec timeout 8 rostopic echo -n 1 /navigation/status/data
    fi
-   echo 'Navigation session not running. Checking the next startup without opening ports.'
-   map=$("$py" -B nav_map.py)
-   echo "Map: $map"
+   if grep -qx /slam_gmapping <<<"$nodes"; then
+     "$py" -B "$nav/scripts/nav_handoff.py" --check
+   fi
+   if [[ -n ${MAP:-} ]] || ! grep -qx /slam_gmapping <<<"$nodes"; then
+     map=$("$py" -B "$nav/scripts/nav_map.py")
+     echo "Map: $map"
+   fi
    ;;
  cancel) exec timeout 8 rosservice call /navigation/cancel ;;
  nav|amcl)
-   map=$("$py" -B nav_map.py)
+   map=$("$py" -B "$nav/scripts/nav_map.py")
    echo "Map: $map"
    if [[ $mode == nav ]]; then
-     echo "DWA: ${NAV_SPEED:-0.20} m/s, ${NAV_YAW_RATE:-0.60} rad/s, radius ${ROBOT_RADIUS:-0.22} m"
+     echo "DWA: 0.40 to ${NAV_SPEED:-1.50} m/s, start >=0.48 m/s from rest, ${NAV_YAW_RATE:-0.60} rad/s, radius ${ROBOT_RADIUS:-0.10} m"
    fi
    # The Jetson may have started before the motor controller.
    wait_s=${PORT_WAIT:-30}
