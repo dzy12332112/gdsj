@@ -3,6 +3,7 @@
 """Print a numeric range endpoint for roslaunch, before move_base starts."""
 from __future__ import print_function
 import math
+import os
 import sys
 
 
@@ -21,6 +22,17 @@ def bound(config, name):
     return -magnitude if reverse else magnitude
 
 
+def navigation_bound(config, name):
+    # DWA's generated range can be infinite. It is not a vehicle rating.
+    limit = bound(config, name)
+    angular = name == 'max_vel_theta'
+    key = 'NAV_YAW_RATE' if angular else 'NAV_SPEED'
+    value = float(os.environ.get(key, '0.60' if angular else '0.20'))
+    if not 0 < value <= 9999.99999:
+        raise ValueError('Invalid ' + key)
+    return math.copysign(min(abs(limit), value), limit)
+
+
 if __name__ == '__main__':
     from dwa_local_planner.cfg import DWAPlannerConfig
-    print(bound(DWAPlannerConfig, sys.argv[1]))
+    print(navigation_bound(DWAPlannerConfig, sys.argv[1]))

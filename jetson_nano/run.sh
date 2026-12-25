@@ -15,12 +15,13 @@ export BASE_PORT=${BASE_PORT:-/dev/ttyUSB0} LASER_PORT=${LASER_PORT:-/dev/ttyACM
 map=${MAP:-$root/maps/site.yaml}
 ws=${OMNI_WS:-$HOME/omni_nano_ws}
 d=${ROS_DISTRO:-melodic}
+py=python
+if [[ $d == noetic ]]; then py=python3; fi
+if [[ $mode == maps ]]; then exec "$py" -B nav_map.py --list; fi
 source "/opt/ros/$d/setup.bash"
 if [[ $mode == install ]]; then
- py=python
- if [[ $d == noetic ]]; then py=python3; fi
  sudo apt-get update
- sudo apt-get install -y git libpcap-dev "$py-serial" "$py-rospkg" ros-$d-{gmapping,navigation,dwa-local-planner,pcl-ros,pcl-conversions,diagnostic-updater,tf,tf2-ros}
+ sudo apt-get install -y git psmisc libpcap-dev "$py-serial" "$py-rospkg" "$py-yaml" ros-$d-{gmapping,navigation,dwa-local-planner,pcl-ros,pcl-conversions,diagnostic-updater,tf,tf2-ros}
  mkdir -p "$ws/src"
  for pkg in omni_chassis omni_keyboard; do
    chmod +x ros/$pkg/scripts/*.py
@@ -53,12 +54,44 @@ case "$mode" in
  key) exec rosrun omni_keyboard keys.py ;;
  save) mkdir -p "$(dirname "$map")"; exec rosrun map_server map_saver -f "${map%.yaml}" ;;
  rviz) exec rviz -d "$root/robot.rviz" ;;
- nav|amcl) [[ -s $map ]] || { echo "Missing map: $map"; exit 1; } ;;
+ nav-check)
+   if timeout 4 rosnode list 2>/dev/null | grep -x /navigation >/dev/null; then
+     exec timeout 8 rostopic echo -n 1 /navigation/status/data
+   fi
+   echo 'Navigation session not running. Checking the next startup without opening ports.'
+   map=$("$py" -B nav_map.py)
+   echo "Map: $map"
+   ;;
+ cancel) exec timeout 8 rosservice call /navigation/cancel ;;
+ nav|amcl)
+   map=$("$py" -B nav_map.py)
+   echo "Map: $map"
+   if [[ $mode == nav ]]; then
+     echo "DWA: ${NAV_SPEED:-0.20} m/s, ${NAV_YAW_RATE:-0.60} rad/s, radius ${ROBOT_RADIUS:-0.22} m"
+   fi
+   # The Jetson may have started before the motor controller.
+   wait_s=${PORT_WAIT:-30}
+   [[ $wait_s =~ ^[0-9]+$ ]] || { echo 'PORT_WAIT must be whole seconds'; exit 2; }
+   end=$((SECONDS + 10#$wait_s))
+   if [[ ! -c $BASE_PORT || ! -c $LASER_PORT ]]; then
+     echo "Waiting up to $wait_s s for base=$BASE_PORT and laser=$LASER_PORT"
+     while ((SECONDS < end)) && [[ ! -c $BASE_PORT || ! -c $LASER_PORT ]]; do sleep .5; done
+   fi
+   command -v fuser >/dev/null || { echo 'Install psmisc to check serial ports'; exit 1; }
+   if fuser "$BASE_PORT" "$LASER_PORT" >/dev/null 2>&1; then
+     echo 'Serial port busy. Stop mapping/base or other drivers before starting.' >&2
+     exit 1
+   fi
+   ;;
  mapping|base) ;;
- *) echo "install | base | mapping | key | recover | save | amcl | nav | rviz"; exit 2 ;;
+ *) echo "install | base | mapping | key | recover | save | maps | amcl | nav | nav-check | cancel | rviz"; exit 2 ;;
 esac
 for p in "$BASE_PORT" "$LASER_PORT"; do
  [[ -c $p && -r $p && -w $p ]] || { echo "Check serial port and dialout permissions: $p"; exit 1; }
 done
 [[ ! "$BASE_PORT" -ef "$LASER_PORT" ]] || { echo 'Serial ports must differ'; exit 1; }
+if [[ $mode == nav-check ]]; then
+  echo "Ports present: base=$BASE_PORT laser=$LASER_PORT. Feedback not checked."
+  exit 0
+fi
 exec roslaunch omni_chassis robot.launch mode:="$mode" map:="$map"

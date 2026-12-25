@@ -9,12 +9,12 @@
 
 | 入口 | 行为 |
 |---|---|
-| `bash run.sh key` | 初始平移 0.20 m/s、旋转 0.7 rad/s。+ 或 = 增加平移，- 降低，每次 0.05 m/s。] 增加旋转，[ 降低，每次 0.1 rad/s。可减到零，无原来的 0.45 m/s 上限。调档本身发零速。 |
+| `bash run.sh key` | 初始平移 0.50 m/s、旋转 1.6 rad/s。+ 或 = 增加平移，- 降低，每次 0.05 m/s。] 增加旋转，[ 降低，每次 0.1 rad/s。可减到零。调档本身发零速。 |
 | ROS `/cmd_vel` | 收到里程计和诊断帧后按原单位传递三轴指令。任一反馈超过 250 ms、故障、校准中或看门狗超时时，回调只发送零速。IMU 掉线可继续使用编码器。非有限或无法编码的数值改发零速。串口每字段最多 9 个十进制数字，通常保留 5 位小数。 |
-| `bash run.sh nav` | `robot.launch` 在启动 move_base 前用 `scripts/dwa_bound.py` 读取本机 DWA 支持的各轴、平移合速度和角速度范围。请配套使用启动文件，单独加载 YAML 会遗漏这些参数。 |
+| `bash run.sh nav` | AMCL 定位、全局路径、全向 DWA 和导航状态检查。启动后需要人工设置初始位姿。图形入口见下方 `~/nav.sh`。 |
 | 诊断 | `V` 是收到的指令，`M1` 至 `M3` 依次显示目标 RPM、实测 RPM、PWM 和计数增量，`ccr` 为有符号千分比，±1000 为满幅。 |
 
-导航仍使用动态窗口、加速度、局部地图和碰撞检查。它不会强制选择满速。动态参数如给出无穷大或极大浮点值，启动脚本用串口五位小数格式的有限范围代替。可在 ROS 终端运行 `rosparam get /move_base/DWAPlannerROS` 核对本机最终参数。手动和直接发布速度的控制链路不经过 DWA。
+导航默认平移合速度不超过 0.20 m/s，角速度不超过 0.60 rad/s。可在启动前设置 `NAV_SPEED` 和 `NAV_YAW_RATE`。仅影响规划器，键盘速度不变。启动时还会按本机 DWA 参数范围约束速度。可在 ROS 终端运行 `rosparam get /move_base/DWAPlannerROS` 核对。机器人实测外接半径用环境变量 `ROBOT_RADIUS` 设置，单位为米，同时用于全局、局部代价地图和目标检查。默认 0.22 m 和上述速度仅为调试初值。
 
 **先排查一号轮异常。** 旧记录 `calibration/low_172215.md` 显示 26% PWM 时曾接近停转。检查机械卡滞、供电、驱动限流、编码器方向和轮组允许转速，保持可靠固定、防护和独立断电。满幅输出和满载车速尚未通过实车验收。超时清零只撤驱，仍会有滑行。
 
@@ -27,7 +27,7 @@ export IMU_POSE='-0.07 0.03 0 0 0 0'
 bash run.sh install
 bash run.sh base
 ```
-安装会联网拉取 https://github.com/Lslidar/Lslidar_ROS1_driver/tree/N10_V1.0 ，默认工作空间 ~/omni_nano_ws。另开终端 source ~/omni_nano_ws/devel/setup.bash，检查 rostopic hz /scan、rostopic hz /odom 和 rosrun tf tf_echo odom base_link。首次架空验证方向，正向、左移、逆时针分别对应正 x、y、yaw。确认前方物体在 laser_link 转换后位于车头正前。实测修改 nav.yaml 中两处 robot_radius，默认 0.22m 不代表实车尺寸。
+安装会联网拉取 https://github.com/Lslidar/Lslidar_ROS1_driver/tree/N10_V1.0 ，默认工作空间 ~/omni_nano_ws。另开终端 source ~/omni_nano_ws/devel/setup.bash，检查 rostopic hz /scan、rostopic hz /odom 和 rosrun tf tf_echo odom base_link。首次架空验证方向，正向、左移、逆时针分别对应正 x、y、yaw。确认前方物体在 laser_link 转换后位于车头正前。
 
 以质心的地面投影为 base_link 原点，X 向前、Y 向左、Z 向上。雷达中心在前方 3 cm、离地 15 cm。IMU 在后方 7 cm、左侧 3 cm，高度暂用 0。安装角沿用零值。平面里程计使用陀螺仪角速度，传感器平移偏置不参与角速度换算。
 
@@ -50,11 +50,34 @@ W 前进、S 后退、A 左移、D 右移，俯视 E 逆时针、Q 顺时针。�
 1. bash run.sh mapping，另开终端 bash run.sh key，W/S 前后、A/D 左右、Q/E 旋转、Z/C 前斜向、用 + / - 调整平移、[ / ] 调整旋转，按住连续运动，松手发送零速，空格停，X 退出。使用支持按键重复的终端。
 2. 有图形桌面时另开 bash run.sh rviz。缓慢走完环境并回到起点。保持建图运行，另开 bash run.sh save 保存 maps/site.yaml 和 pgm，再退出键盘和建图。
 3. bash run.sh amcl 仅定位，或 bash run.sh nav 同时定位导航。可用 MAP=/绝对路径/site.yaml 覆盖地图路径。重新开 RViz，在 2D Pose Estimate 拖出初始位置方向，确认激光和墙对齐，再用 2D Nav Goal。不要同时运行键盘和导航。
-4. /cmd_vel 经坐标换算后发送 V 帧，/odom 来自 O 帧，单位 m/s、rad/s。TF 为 map 到 odom 到 base_link 到 laser_link。需要独立急停。可在 ROS 终端发送零速指令。
+4. 非导航模式的 /cmd_vel 经坐标换算后发送 V 帧，/odom 来自 O 帧，单位 m/s、rad/s。TF 为 map 到 odom 到 base_link 到 laser_link。需要独立急停。可在 ROS 终端发送零速指令，导航模式收到该话题消息会取消目标。
 ```bash
 rostopic pub -1 /cmd_vel geometry_msgs/Twist '{}'
 ```
 
+
+### 保存地图后定位和导航
+
+使用 MobaXterm 的 X11 转发。新安装时运行 `chmod +x ~/omni/nav.sh ~/omni/ros/omni_chassis/scripts/*.py` 和 `ln -s ~/omni/nav.sh ~/nav.sh`。必须保持终端和 RViz 打开。首次实车前应核对地图、车体半径、失联撤驱和滑行距离，保留独立断电能力。平面雷达无法覆盖全部低障碍和台阶。
+
+| 命令 | 用途 |
+|---|---|
+| `~/nav.sh --maps` | 按修改时间列出 maps 下的 room_*.yaml 和 site.yaml。默认用第一项。地图或图像缺失时会退出。 |
+| `~/nav.sh --check` | 无会话时只读检查地图和串口路径。有会话时打印当前位姿、标准差、匹配率和状态。 |
+| `~/nav.sh --amcl` | 仅定位和显示。不会启动 move_base。 |
+| `~/nav.sh --from-map` | 车已停稳且本项目的建图仍在运行时使用。退出旧遥控、确认停车、另存地图并退出建图，然后开始定位导航。 |
+| `~/nav.sh` | 启动定位导航和专用 RViz。需要指定旧图时用 `MAP="$HOME/omni/maps/文件名.yaml" ~/nav.sh`。 |
+| `~/nav.sh --cancel` | 另一个 SSH 终端取消目标、请求零速。软件取消不能替代断电急停。 |
+
+1. Jetson 先上电时，入口默认等底盘和雷达 30 秒，可设置 `PORT_WAIT`。超时请核对下位机供电、USB 数据线和 `ls -l /dev/serial/by-id/`。可指定 `BASE_PORT` 和 `LASER_PORT`。不自动猜测端口，也不自动清故障。
+2. 选定地图、启动会话后，在 RViz 用 **2D Pose Estimate** 从实际车心向车头拖动。保持静止，程序会请求 AMCL 用新扫描更新。终端显示的 x、y 单位为米，yaw 为弧度。核对雷达点与墙面重合、车头方向正确且出现 **READY**，再用 **2D Nav Goal** 拖出终点和朝向。仅接受 map 坐标系中落在已知空地、周围有车体余量的新目标。每次执行一个目标。换目标先取消、等停稳。
+3. 关闭 RViz 或在启动终端按 Ctrl+C 结束会话。重新启动需重新定位，包括从仅定位切换到导航。串口掉线导致驱动退出时，检查车辆和连接后重新运行入口。日志在 `~/omni/logs/navigation.log` 和 `nav-rviz.log`。无显示器时可用 `bash run.sh nav` 或 `bash run.sh amcl` 配合远端 RViz。
+
+导航使用 `/move_base_simple/goal` 接收 RViz 目标，通过 action 跟踪当前目标。DWA 的 `/navigation/planner_cmd` 经检查后才转发到 `/navigation/cmd_vel`。请勿向内部速度话题或 move_base action 直接发指令。普通 `/cmd_vel` 在导航期间只会触发取消。定位监控要求 `track=5,hold=0,wd=200/0,imu=2,fault=0`、新鲜里程计和 TF、初始化后至少两次 AMCL 估计，以及连续三帧雷达与地图匹配。默认标准差阈值为横纵各 0.25 m、航向 0.30 rad，匹配率阈值 40%。匹配率是扫描端点靠近地图障碍的比例，重复走廊可能误匹配，不能代替现场核对。
+
+下位机计时回退或明显断档需要重新指定初始位姿。运动中底盘或里程计超过 250 ms、扫描或变换失效、定位不可靠、运动指令间隔达到 160 ms 时会请求零速并取消目标。通信恢复后需重新给目标。180° 掉头等动作仍需足够空间。以上为软件阈值，不能推算实车停车距离。
+
+板上仿真可在 `~/omni` 下运行 `source ~/omni_nano_ws/devel/setup.bash` 后执行 `python -B nav_sim.py`（Noetic 用 python3）。脚本使用单独的本机 ROS master、模拟雷达和全向运动反馈，移除底盘和雷达驱动。覆盖未初始化拒绝目标、静止定位、雷达中断、取消、斜向到点调姿和下位机重启。离线单元测试的地图文件检查需要 PyYAML。
 
 ### 在 Windows 上用 MobaXterm 遥控建图
 
@@ -77,7 +100,7 @@ rostopic pub -1 /cmd_vel geometry_msgs/Twist '{}'
 
 ### ROS 速度执行与离线标定
 
-`/cmd_vel` 直接给定速度，`nav` 模式下 move_base 结合里程计、地图和定位调整路径。直接遥控时不会自动修正位置。编码器打滑时里程计会有偏差，IMU 提供角速度。0.5 米短测仅用于独立验证，和 ROS 节点不能同时占用串口。
+遥控时 `/cmd_vel` 直接给定速度，`nav` 模式下 move_base 结合里程计、地图和定位调整路径。直接遥控时不会自动修正位置。编码器打滑时里程计会有偏差，IMU 提供角速度。0.5 米短测仅用于独立验证，和 ROS 节点不能同时占用串口。
 
 `python3 -B fit_ground.py` 在电脑上读取 calibration 目录的历史 short 日志并打印拟合结果，无串口操作。每段只取一票，剔除故障、起步后转速不足和不连续区间。运行中使用连续反馈帧的计数差，取目标上下 25% 内至少三帧的 PWM 中位数。每档至少需要三个可用行驶段。确认工况后可在完整源码目录执行 `python3 -B fit_ground.py --write-header`，生成 ground_fit.csv 与下位机 ground_fit.h，再重编译。历史日志混合了不同软硬件状态，复标当前负载时用 --logs 指定独立数据目录。CSV 中的起步值是成功段的观察值，不能据此推算电流。
 

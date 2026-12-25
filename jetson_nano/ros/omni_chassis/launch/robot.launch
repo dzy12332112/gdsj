@@ -1,9 +1,12 @@
 <launch>
   <arg name="mode" default="mapping"/>
   <arg name="map" default=""/>
+  <arg name="radius" default="$(optenv ROBOT_RADIUS 0.22)"/>
+  <arg name="amcl_tolerance" default="0.5"/>
   <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
   <node pkg="omni_chassis" type="chassis_node.py" name="chassis" required="true" output="screen">
     <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
+    <remap if="$(eval arg('mode') == 'nav')" from="/cmd_vel" to="/navigation/cmd_vel"/>
   </node>
   <!-- base_link origin at the ground projection of the mass center.
        Metres, X forward, Y left, Z up. IMU height has not been measured. -->
@@ -49,8 +52,9 @@
     </rosparam>
   </node>
   <group if="$(eval arg('mode') in ['nav','amcl'])">
-    <node pkg="map_server" type="map_server" name="map_server" args="$(arg map)" required="true"/>
-    <node pkg="amcl" type="amcl" name="amcl">
+    <node pkg="map_server" type="map_server" name="map_server" args="&quot;$(arg map)&quot;" required="true"/>
+    <node pkg="amcl" type="amcl" name="amcl" required="true" clear_params="true">
+      <param name="transform_tolerance" value="$(arg amcl_tolerance)"/>
       <rosparam>
         base_frame_id: base_link
         global_frame_id: map
@@ -59,14 +63,27 @@
         laser_model_type: likelihood_field
         min_particles: 150
         max_particles: 1200
-        update_min_d: 0.08
-        update_min_a: 0.10
-        transform_tolerance: 0.5
+        update_min_d: 0.05
+        update_min_a: 0.08
+        resample_interval: 1
+        laser_max_beams: 60
+        laser_max_range: 8.0
+        save_pose_rate: -1.0
       </rosparam>
     </node>
+    <node pkg="omni_chassis" type="navigation.py" name="navigation" required="true" output="screen">
+      <param name="navigate" value="$(eval arg('mode') == 'nav')"/>
+      <param name="radius" value="$(arg radius)"/>
+      <param name="amcl_tolerance" value="$(arg amcl_tolerance)"/>
+      <param name="min_match" value="0.40"/>
+      <param name="max_xy_std" value="0.25"/>
+      <param name="max_yaw_std" value="0.30"/>
+    </node>
   </group>
-  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen">
-    <rosparam file="$(find omni_chassis)/config/nav.yaml"/>
+  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen" clear_params="true">
+    <remap from="/cmd_vel" to="/navigation/planner_cmd"/>
+    <remap from="/move_base_simple/goal" to="/navigation/unused_simple_goal"/>
+    <rosparam file="$(find omni_chassis)/config/nav.yaml" subst_value="true"/>
     <param name="DWAPlannerROS/max_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_x"/>
     <param name="DWAPlannerROS/min_vel_x" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; min_vel_x"/>
     <param name="DWAPlannerROS/max_vel_y" type="double" command="$(arg ros_python) &quot;$(find omni_chassis)/scripts/dwa_bound.py&quot; max_vel_y"/>
