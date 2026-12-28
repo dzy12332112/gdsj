@@ -32,6 +32,8 @@ MAX_TRANS = 1.50         # 平移合速度保护上限（m/s），超出则取�
 START_SPEED = .48        # 保留能带载起步的首档，斜向也按合速度限制
 RAMP_ACCEL = .55         # 起步后允许的指令增速（m/s²），降速和停车不等待斜坡
 MATCH_WINDOW = 5         # 仅在途允许最近五帧中有两帧略低于匹配阈值
+START_WINDOW = 8         # 弱匹配起步只使用连续、停稳后的扫描
+START_DISTANCE = .60     # 离开起点后须恢复正常匹配（米）
 HOLD_REASON = 'paused for laser/map alignment'
 APPROACH_DECEL = 1.0     # 到点减速曲线的试用值（m/s²），并非实测制动能力
 APPROACH_MARGIN = .20    # 在目标前留一段低速行驶距离（米），不改变 DWA 到点容差
@@ -83,7 +85,7 @@ def bounded_velocity(v, previous, now, max_trans, max_yaw, score, min_match, app
             elapsed = now - stamp
             if 0. < math.hypot(*last[:2]) and 0. <= elapsed < COMMAND_TIMEOUT:
                 ramp = math.hypot(*last[:2]) + RAMP_ACCEL * elapsed
-        # 匹配率在 40%～50% 时只用起步档，50%～60% 之间逐渐放开。
+        # 匹配率不超过 50% 时只用起步档，50%～60% 之间逐渐放开。
         fraction = min(1., max(0., (score - min_match - .10) / .10))
         quality = START_SPEED + fraction * (max_trans - START_SPEED)
         limit, label = min((limit, label), (ramp, 'ramp'), (quality, 'match limit'),
@@ -281,6 +283,7 @@ class Monitor(object):
         self.goal_xy = None
         self.hold_since = self.resume_stamp = self.planner = None
         self.recent_match = deque(maxlen=MATCH_WINDOW)
+        self.reset_start()
         self.tracking = False
         self.pose_stamp = self.sigma = self.position = None
         self.match_time = self.match_stamp = None
@@ -292,6 +295,55 @@ class Monitor(object):
         self.motion = None
         self.estimates = self.matches = 0
         self.score = 0.
+
+    def reset_start(self):
+        self.localized = False
+        self.start_scores = deque(maxlen=START_WINDOW)
+        self.start_pose = self.start_stamp = self.start_motion = None
+        self.limited_start = False
+
+    def precise(self):
+        return (not self.uncertain() and max(self.sigma[:2]) <= .05 and
+                self.sigma[2] <= .06)
+
+    def start_window_ok(self):
+        return (len(self.start_scores) == START_WINDOW and
+                sum(self.start_scores) >= START_WINDOW * .875 * self.min_match - 1e-9)
+
+    def stable_start(self, ros_now):
+        return (self.localized and self.precise() and self.idle_since is not None and
+                self.start_window_ok() and
+                self.pose_stamp is not None and self.pose_stamp >= self.start_stamp and
+                -.05 <= ros_now-self.pose_stamp < 1.)
+
+    def start_observation(self, base, stamp, received):
+        # 低协方差本身不能证明定位正确。须先有正常匹配，再核对停稳后的位姿。
+        if self.matches >= 3:
+            self.limited_start = False
+        if self.goal_xy is not None and not self.limited_start:
+            return
+        if (not self.precise() or self.score < .80*self.min_match-1e-9 or
+                (not self.limited_start and (self.idle_since is None or
+                                             received-self.idle_since < .35))):
+            self.start_scores.clear()
+            self.limited_start = False
+            return
+        x, y, yaw = base
+        if self.start_scores:
+            x0, y0, yaw0 = self.start_pose
+            distance = math.hypot(x-x0, y-y0)
+            if self.limited_start:
+                if (distance > START_DISTANCE or
+                        (self.start_motion is not None and received-self.start_motion >= 3.)):
+                    self.limited_start = False
+                    return
+            elif distance > .03 or math.cos(yaw-yaw0) < math.cos(.05):
+                self.start_scores.clear()
+        if not self.start_scores:
+            self.start_pose, self.start_stamp = base, stamp
+        self.start_scores.append(min(self.score, self.min_match))
+        if self.limited_start and not self.start_window_ok():
+            self.limited_start = False
 
     def feedback(self, line, now):
         if 'bridge=sync' in line.split(','):
@@ -313,6 +365,7 @@ class Monitor(object):
         self.up, self.diag, self.fault = up, now, ''
         self.last_frame = line
         if 'odom_rejected=1' in line.split(','):
+            self.reset_start()
             self.idle_since = self.resume_stamp = None
             self.tracking = False
             self.matches = 0
@@ -322,6 +375,8 @@ class Monitor(object):
             return
         if not idle:
             self.idle_since = None
+            if self.goal_xy is None:
+                self.start_scores.clear()
         elif self.idle_since is None:
             self.idle_since = now
 
@@ -364,10 +419,15 @@ class Monitor(object):
                 (self.resume_stamp is None or stamp >= self.resume_stamp))
         self.matches = self.matches + 1 if good else 0
         self.recent_match.append(good)
-        # 滑窗只用于已接收的目标。启动、脱困和停车恢复仍要求连续合格。
+        if gap or not valid or self.uncertain() or self.score < .60*self.min_match:
+            self.reset_start()
+        elif self.matches >= 3 or self.localized:
+            self.localized = True
+            self.start_observation(base, stamp, received)
+        # 弱匹配起步不增加正常匹配计数，脱困和停车恢复仍要求连续合格。
         self.tracking = (self.goal_xy is not None and not gap and valid and
-                         self.escape is None and self.score + 1e-9 >= .90*self.min_match and
-                         sum(self.recent_match) >= 3)
+                         self.escape is None and (self.limited_start or
+                         (self.score + 1e-9 >= .90*self.min_match and sum(self.recent_match) >= 3)))
         if gap or not valid:
             self.hold_since = self.resume_stamp = None
             self.recent_match.clear()
@@ -415,7 +475,8 @@ class Monitor(object):
             return HOLD_REASON
         if self.hold_since is not None:
             return HOLD_REASON
-        if self.matches < 3 and (starting or self.goal_xy is None or not self.tracking):
+        if (self.matches < 3 and (starting or self.goal_xy is None or not self.tracking)
+                and not (self.goal_xy is None and self.stable_start(ros_now))):
             return 'check laser/map alignment'
         if starting and (self.idle_since is None or now-self.idle_since < .35):
             return 'waiting for standstill'
@@ -482,6 +543,9 @@ class Navigation(object):
 
     def stop(self, reason):
         active = self.sent is not None
+        if active:
+            self.monitor.limited_start = False
+            self.monitor.start_scores.clear()
         self.monitor.escape = self.monitor.stall = None
         self.monitor.command = None
         self.monitor.goal_xy = None
@@ -707,6 +771,8 @@ class Navigation(object):
             self.saved_goal = goal
             self.monitor.escape_origin = self.monitor.stall = None
             self.monitor.goal_xy = x, y
+            self.monitor.limited_start = self.monitor.matches < 3
+            self.monitor.start_motion = None
             self.sent, self.result = clock(), 'planning'
 
     def escape_command(self, now, vx=0., vy=0.):
@@ -836,8 +902,11 @@ class Navigation(object):
                     x, y, _ = m.position
                     distance = math.hypot(gx-x, gy-y)
                     approach = approach_limit(distance, rospy.get_time()-m.match_stamp)
+                score = min(m.score, m.min_match) if m.limited_start else m.score
                 v, self.result = bounded_velocity(v, m.command, now, self.max_trans,
-                                                  self.max_yaw, m.score, m.min_match, approach)
+                                                  self.max_yaw, score, m.min_match, approach)
+                if m.limited_start and any(v) and m.start_motion is None:
+                    m.start_motion = now
                 if self.result == 'approach':
                     self.result = 'approach %.2fm limit=%.2fm/s' % (distance, approach)
                 msg = Twist()
@@ -892,6 +961,8 @@ class Navigation(object):
                 sigma = '%.3f,%.3f,%.3f' % m.sigma if m.sigma else '-'
                 state = reason or ('NAVIGATING' if self.sent is not None else 'READY')
                 drive = ' | ' + m.drive_status(now) if self.sent is not None else ''
+                if m.limited_start or (state == 'READY' and m.matches < 3):
+                    drive += ' | limited start'
                 result = ('last=' if self.sent is None else '') + self.result
                 self.status.publish('%s | %s | %s | x,y,yaw=%s std=%s match=%.0f%%%s' %
                                     ('nav' if self.client else 'amcl', state, result,
@@ -923,7 +994,8 @@ class Navigation(object):
                         continue
                 elif self.updates and m.seed is not None and m.estimates < 4:
                     self.updates -= 1
-                else:
+                elif not (m.goal_xy is None and m.matches < 3 and m.start_window_ok()
+                          and m.idle_since is not None and not m.stable_start(rospy.get_time())):
                     continue
             try:
                 request()

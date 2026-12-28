@@ -134,6 +134,65 @@ class EscapeTests(unittest.TestCase):
         self.assertIsNone(n.sent)
         self.assertFalse(self.actions)
 
+    def parked_scan(self, i, score=.36, x=0., var=.0004, update=True):
+        m = self.n.monitor
+        t = 10.+i*.1
+        m.odom = m.diag = self.n.tf_stamp = t
+        if update:
+            m.estimate(estimate(t, var))
+        m.grid.match = lambda *args: score
+        m.observe(scan(t), (x,0,0), (x,0,0), t)
+        return m.reason(t, t, starting=m.goal_xy is None)
+
+    def test_stable_departure_through_goal_and_velocity_gate(self):
+        n = self.n
+        n.stop('arrived')
+        n.client.send_goal = lambda goal: self.actions.append('sent')
+        for i, score in enumerate([.36,.36,.34,.37,.36,.38,.35,.37]):
+            reason = self.parked_scan(i, score)
+            self.assertEqual(reason, 'check laser/map alignment' if i < 7 else '')
+        with patch.object(nav, 'clock', return_value=10.7), patch.object(
+                nav.rospy, 'get_time', return_value=10.7, create=True):
+            n.monitor.matched_scan[0].ranges[0] = .50
+            n.goal(NS(header=header(10.7), pose=pose(.50, .08)))
+            self.assertIn('laser obstacle', n.result)
+            n.goal(NS(header=header(10.7), pose=pose(1., 1.)))
+        self.assertTrue(n.monitor.limited_start)
+        self.assertIn('sent', self.actions)
+        self.assertEqual(self.alignment_step(8, .36), (.48,0.,0.))
+        self.assertEqual(self.alignment_step(9, .34), (.48,0.,0.))
+        for i in range(10,13):
+            self.alignment_step(i, .65)
+        self.assertFalse(n.monitor.limited_start)
+        self.assertIsNone(n.monitor.hold_since)
+
+    def test_weak_start_requires_prior_lock_fresh_estimate_and_stable_pose(self):
+        for cause in ('initial','stale','uncertain','drift','low','gap','lost'):
+            self.n.monitor = m = ready()
+            if cause == 'initial':
+                m.reset_start()
+            for i in range(12):
+                score = .34 if cause == 'low' else .36
+                if cause == 'lost' and i == 0:
+                    score = .15
+                reason = self.parked_scan(i+3 if cause == 'gap' and i >= 6 else i,
+                                          score, .02*i if cause == 'drift' else 0.,
+                                          .01 if cause == 'uncertain' else .0004,
+                                          cause != 'stale' or i == 0)
+            self.assertEqual(reason, 'check laser/map alignment', cause)
+
+    def test_limited_start_expires_or_pauses_on_bad_scan(self):
+        for cause in ('distance','time','score','covariance'):
+            self.n.monitor = m = ready()
+            for i in range(8):
+                self.parked_scan(i)
+            m.goal_xy, m.limited_start = (1., 1.), True
+            m.start_motion = 7.7 if cause == 'time' else 10.7
+            reason = self.parked_scan(8, .31 if cause == 'score' else .36,
+                                      .61 if cause == 'distance' else 0.,
+                                      .01 if cause == 'covariance' else .0004)
+            self.assertEqual(reason, nav.HOLD_REASON, cause)
+
     def test_jitter_is_limited_but_does_not_drop_goal(self):
         for i, score in enumerate([.37,.40,.42,.41,.39,.41,.38,.40]):
             self.assertEqual(self.alignment_step(i, score), (.48, 0., 0.))
