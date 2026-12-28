@@ -9,13 +9,13 @@
   <arg name="amcl_tolerance" default="0.5"/>
   <!-- 运行速度参数脚本的解释器，Noetic 使用 Python 3，Melodic 使用系统 Python。 -->
   <arg name="ros_python" default="$(eval 'python3' if optenv('ROS_DISTRO', 'melodic') == 'noetic' else 'python')"/>
-  <node pkg="map_server" type="map_server" name="map_server" args="&quot;$(arg map)&quot;" required="true"/>
-  <node pkg="amcl" type="amcl" name="amcl" required="true" clear_params="true">
+  <node pkg="map_server" type="map_server" name="map_server" args="&quot;$(arg map)&quot;" respawn="true" respawn_delay="2"/>
+  <node pkg="amcl" type="amcl" name="amcl" respawn="true" respawn_delay="2" clear_params="true">
     <!-- 地图到里程计坐标变换的有效期延长量（秒）。 -->
     <param name="transform_tolerance" value="$(arg amcl_tolerance)"/>
     <rosparam file="$(find omni_navigation)/config/amcl.yaml"/>
   </node>
-  <node pkg="omni_navigation" type="navigation.py" name="navigation" required="true" output="screen">
+  <node pkg="omni_navigation" type="navigation.py" name="navigation" respawn="true" respawn_delay="2" output="screen">
     <!-- 仅 nav 模式允许接收目标和下发导航速度。 -->
     <param name="navigate" value="$(eval arg('mode') == 'nav')"/>
     <!-- 导航出口与规划器共用上限，纯转向和到点调姿也检查。 -->
@@ -32,7 +32,7 @@
     <!-- 航向角标准差上限（弧度）。 -->
     <param name="max_yaw_std" value="0.30"/>
   </node>
-  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" output="screen" clear_params="true">
+  <node if="$(eval arg('mode') == 'nav')" pkg="move_base" type="move_base" name="move_base" respawn="true" respawn_delay="2" output="screen" clear_params="true">
     <!-- 规划速度先交给 navigation.py 检查，通过后才送到底盘。 -->
     <remap from="/cmd_vel" to="/navigation/planner_cmd"/>
     <remap from="/move_base_simple/goal" to="/navigation/unused_simple_goal"/>

@@ -105,6 +105,27 @@ class FullRange(unittest.TestCase):
                 self.assertEqual(frames[-1], b'V,0,0,0\n')
             self.assertTrue(bridge.velocity_frame((12345.,0.,0.)).startswith(b'V,12345.0000,'))
 
+    def test_navigation_rejects_spike_before_integration(self):
+        modules = mock_ros()
+        modules['rospy'].Time = NS(now=lambda: 1.)
+        with patch.dict(sys.modules, modules):
+            bridge = read_module('chassis_node')
+            raw, frames = connected_bridge(bridge)
+            raw.nav_odom_guard = True
+            raw.x, raw.y, raw.yaw = 1., 2., .5
+            raw.odom_time = .75
+            raw.last = type('Stamp', (), {'__rsub__': lambda self, now: NS(to_sec=lambda:.05)})()
+            diags = []
+            raw.diag = NS(publish=diags.append)
+            raw.feedback(b'O,0.30,6.62,0.01\n')
+            self.assertEqual((raw.x, raw.y, raw.yaw), (1., 2., .5))
+            self.assertEqual(raw.odom_time, .75)
+            self.assertEqual(raw.last, 1.)
+            self.assertTrue(raw.needs_zero)
+            self.assertEqual(frames, [bridge.ZERO])
+            raw.feedback(b'D,up=1,imu=2,fault=0,track=5,wd=200/0,hold=0\n')
+            self.assertIn('odom_rejected=1', diags[-1])
+
     def test_ros_axes_odometry_and_tf(self):
         modules = mock_ros()
         modules['nav_msgs.msg'].Odometry = lambda: NS(
@@ -374,7 +395,7 @@ class FullRange(unittest.TestCase):
 
     def test_sensor_poses(self):
         tree = ET.parse(str(CH/'launch/robot.launch'))
-        for name, env, xyz in [('laser','LASER_POSE',(.03,0,.15)),('imu','IMU_POSE',(-.07,.03,0))]:
+        for name, env, xyz in [('laser','LASER_POSE',(.09,0,.15)),('imu','IMU_POSE',(-.07,.03,0))]:
             args = tree.find(".//node[@name='%s_tf']" % name).get('args')
             pose, frames = args.split(') ')
             self.assertTrue(pose.startswith('$(optenv '+env+' '))

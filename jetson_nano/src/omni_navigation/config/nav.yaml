@@ -8,7 +8,8 @@ GlobalPlanner:
   allow_unknown: false       # 禁止全局路径穿过未知区域
 controller_frequency: 12.5   # 局部速度指令频率（Hz），同时影响每周期可达的速度范围
 planner_frequency: 1.0       # 全局路径重规划频率（Hz）
-recovery_behavior_enabled: false  # 关闭 move_base 的自动脱困动作
+recovery_behavior_enabled: false  # 全局只读取保存的地图，无需清除动态障碍
+clearing_rotation_allowed: false
 
 DWAPlannerROS:
   # 平移和旋转上限由 navigation.launch 读取 NAV_SPEED 和 NAV_YAW_RATE。
@@ -49,18 +50,7 @@ global_costmap:
   rolling_window: false       # 固定地图范围，不跟随车辆移动
   plugins:
     - {name: static_layer, type: "costmap_2d::StaticLayer"}  # 从已保存的静态地图读取障碍物
-    - {name: obstacles, type: "costmap_2d::ObstacleLayer"}   # 叠加实时雷达观测
-    - {name: inflation, type: "costmap_2d::InflationLayer"} # 提高障碍物附近的通行代价
-  obstacles:
-    observation_sources: laser  # 障碍物观测源，名称对应下方的 laser 配置
-    laser:
-      topic: /scan              # 雷达扫描话题
-      data_type: LaserScan      # 二维激光扫描消息类型
-      marking: true             # 用激光命中点标记障碍物
-      clearing: true            # 沿激光射线清除已消失的障碍物
-      expected_update_rate: 0.45  # 允许的最长观测间隔（秒），超时后该数据源视为过期
-      obstacle_range: 3.0       # 标记障碍物的最远距离（米），与导航目标检查范围对应
-      raytrace_range: 3.5       # 沿射线清除障碍物的最远距离（米）
+    - {name: inflation, type: "costmap_2d::InflationLayer"} # 保留静态障碍膨胀
   inflation:
     inflation_radius: 0.10      # 从障碍物向外计算的膨胀半径（米）
     cost_scaling_factor: 7.0    # 膨胀代价的衰减系数，越大则代价随距离下降越快

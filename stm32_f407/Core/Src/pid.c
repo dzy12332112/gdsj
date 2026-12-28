@@ -10,7 +10,7 @@ typedef struct {
 
 typedef struct {
  float rpm, integral, target, boost, slow_ms, tracking_ms, motion_ms, age_ms;
- int profile;
+ int profile, quick, loaded_start, rolling_start, probe_cut;
 } SpeedLoop;
 static SpeedLoop loops[3];
 typedef struct {
@@ -164,6 +164,8 @@ float PID_Step(unsigned i,float target,float rpm,int moving,int profile,float dt
 float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,float dt,float side_weight){
  static const float gains[3][3]=PID_GAINS;
  if(i>=3) return 0;
+ int forward=profile==FORWARD_RUN;
+ if(forward) profile=1;
  SpeedLoop *s=&loops[i];
  if(!moving || fabsf(target)<0.5f || !isfinite(target) || !isfinite(rpm)){
   *s=(SpeedLoop){0};
@@ -237,6 +239,30 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
  }
  float cap=(profile==M1_BENCH_BASE || profile==M1_BENCH_TRACK) ? .15f : PWM_FULL;
  float err=goal-measured, ms=dt*1000.f;
+ // Longitudinal M2/M3. Limit the first impulse before feedback arrives,
+ // then leave full authority for a wheel that actually needs load torque.
+ float follow=forward && (k==3 || k==4) ?
+   limit((goal-40.f)/12.f,0.f,1.f)*limit((210.f-goal)/30.f,0.f,1.f) : 0.f;
+ float launch_limit=.055f+.005f*fmaxf(0.f,s->age_ms-20.f);
+ // Residual speed after a short stop is not evidence of a light load.
+ // Keep the initial probe. If underspeed persists after the light-load
+ // correction, unwind negative PI slowly without adding positive bias.
+ if(follow>0.f && s->age_ms==0.f && raw>.30f*goal) s->rolling_start=1;
+ int recovering=s->rolling_start && s->probe_cut && follow>0.f &&
+   s->age_ms>=30.f && s->age_ms<180.f && raw>0.f &&
+   fmaxf(raw,fmaxf(measured,sign*last))<.80f*goal;
+ if(recovering && s->integral<0.f)
+  s->integral=fminf(0.f,s->integral+follow*.0007f*ms);
+ // Release the soft start early under load. Do not exceed the original duty.
+ if(follow>0.f && s->age_ms>=20.f && s->age_ms<=40.f && !s->quick &&
+    raw<.10f*goal && measured<.10f*goal)
+  s->loaded_start=1;
+ if(s->loaded_start) launch_limit=PWM_FULL;
+ if(follow>0.f && !s->loaded_start && s->age_ms<=40.f &&
+    raw>.30f*goal && sign*last>.05f*goal)
+  s->quick=1;
+ if(s->quick && !recovering && s->age_ms<=80.f && raw>.35f*goal)
+  launch_limit=fminf(launch_limit,.065f);
  // Only M2 reverse in the longitudinal/diagonal mode. Taper back to
  // the existing law for tiny heading corrections and above the test band.
  int rev=i==1 && profile==1 && target<0.f;
@@ -394,10 +420,26 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
   cap=fminf(cap,ff*limit(1.f-excess/span,0.f,1.f));
  }
  float base=ff+kp*err-gains[i][2]*sign*(s->rpm-last)/dt;
+ // Only a quick response during the low-duty probe qualifies. Transfer
+ // to a lower feedforward via the PI state so the cap can expire smoothly.
+ if(follow>0.f && s->quick && !recovering && s->age_ms<=90.f && raw>.75f*goal &&
+    sign*last>.20f*goal){
+  float light=.025f+.0003f*goal;
+  float cut=follow*fmaxf(0.f,ff+s->integral-light);
+  if(cut>0.f) s->probe_cut=1;
+  s->integral-=cut;
+ }
  if(i==0 && profile!=M1_BENCH_BASE) base+=m1_tracking(s,goal,raw,measured,ms);
  // 积分可补足前馈和满幅之间的差额。饱和时只允许朝退出饱和的方向积分。
  float u=base+s->integral;
  float delta=ki*err*dt;
+ // A loaded feedforward estimate persists after a wheel loses load.
+ // Shed it faster only on confirmed overspeed, never from a lone spike.
+ float fast=fminf(raw,fminf(measured,sign*last))-goal;
+ if(follow>0.f && fast>.08f*goal && delta<0.f){
+  float weight=follow*limit((fast/goal-.08f)/.22f,0.f,1.f);
+  delta-=weight*fminf(.012f,3.f*ki*fast*dt);
+ }
  // Let ROS make small path corrections without accumulating every pulse
  // of encoder quantization in the low-speed wheel integrator.
  if((profile==1 || profile==2) && goal>=START_MIN_RPM && goal<=100.f)
@@ -419,5 +461,7 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
   s->integral=fmaxf(-PWM_FULL,s->integral+fmaxf(delta,-u));
  float duty=limit(base+s->integral,fminf(s->boost,cap),cap);
  if(rev) duty=m2_start_assist(goal,raw,measured,mean,s->age_ms,ms,duty);
+ if(follow>0.f && launch_limit<duty)
+  duty-=follow*(duty-launch_limit);
  return sign*duty;
 }

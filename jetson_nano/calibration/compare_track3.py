@@ -1,6 +1,6 @@
 """Compare cardinal motions from local, extracted ROS logs. No ROS or hardware access."""
 
-import csv, json, math, statistics as st, sys
+import argparse, csv, json, math, statistics as st, sys
 from pathlib import Path
 from math import sin, cos, degrees, atan2, hypot
 
@@ -114,7 +114,7 @@ def direction(r):
     return "A" if y > 0 else "D"
 
 
-def compare(file):
+def compare(file, laser_x=.09):
     with open(file) as f:
         data = list(map(json.loads, f))
     O = [r for r in data if r[1] == "o"]
@@ -181,8 +181,8 @@ def compare(file):
             *rel(at(start), at(end)),
             rel(at(start), at(release))[2],
             rel(at(release), at(end))[2],
-            round(100 * (x + 0.03 - 0.03 * cos(h)), 1),
-            round(100 * (y - 0.03 * sin(h)), 1),
+            round(100 * (x + laser_x * (1 - cos(h))), 1),
+            round(100 * (y - laser_x * sin(h)), 1),
             round(degrees(h), 1),
             min(n for n, m in matches),
             max(m for n, m in matches),
@@ -190,12 +190,16 @@ def compare(file):
 
 
 if __name__ == "__main__":
-    for file in sys.argv[1:]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--laser-x", type=float, default=.09, help="laser forward offset in metres")
+    parser.add_argument("files", nargs="+")
+    args = parser.parse_args()
+    for file in args.files:
         with Path(file).with_suffix(".csv").open("w", newline="") as out:
             w = csv.writer(out)
             w.writerow(
                 "key start_s zero_cmd_s odom_forward_cm odom_left_cm odom_yaw_deg yaw_at_zero_cmd_deg yaw_after_zero_cmd_deg laser_forward_cm laser_left_cm laser_yaw_deg min_inlier_count max_median_residual_mm".split()
             )
-            for row in compare(file):
+            for row in compare(file, args.laser_x):
                 print(row)
                 w.writerow(row)

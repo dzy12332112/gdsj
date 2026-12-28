@@ -98,7 +98,7 @@ def stops(frames, min_run_ms):
         yield frames[i-1].velocity, duration, f, status, settled, r, follow
 
 
-def laser_net_cm(scans, first, last, inside=False):
+def laser_net_cm(scans, first, last, inside=False, laser_x=.09):
     """Compare scans nearest the two reports, without a wheel odometry seed."""
     if not scans or first.stamp is None or last.stamp is None:
         return ""
@@ -130,13 +130,14 @@ def laser_net_cm(scans, first, last, inside=False):
         x += dx * math.cos(yaw) - dy * math.sin(yaw)
         y += dx * math.sin(yaw) + dy * math.cos(yaw)
         yaw += dh
-    return round(100 * math.hypot(x + .03*(1 - math.cos(yaw)), y - .03*math.sin(yaw)), 2)
+    return round(100 * math.hypot(x + laser_x*(1 - math.cos(yaw)), y - laser_x*math.sin(yaw)), 2)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=argparse.FileType("r", encoding="utf-8"))
     parser.add_argument("--min-run-ms", type=int, default=350)
+    parser.add_argument("--laser-x", type=float, default=.09, help="laser forward offset in metres")
     args = parser.parse_args()
     frames, scans = read_log(args.log)
     writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -148,8 +149,8 @@ def main():
                          "/".join(map(str, first.rpm)), status,
                          last.up - first.up if last else "",
                          round(encoder_cm(first, last), 2) if last else "",
-                         laser_net_cm(scans, first, last) if last else "",
-                         laser_net_cm(scans, last, follow, inside=True) if follow else "",
+                         laser_net_cm(scans, first, last, laser_x=args.laser_x) if last else "",
+                         laser_net_cm(scans, last, follow, inside=True, laser_x=args.laser_x) if follow else "",
                          end.up - first.up if status == "restart" else "",
                          "/".join(map(str, end.velocity)) if status == "restart" else ""])
 

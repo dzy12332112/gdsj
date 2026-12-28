@@ -32,7 +32,7 @@ int Chassis_M1Test(int rpm,int compensated){
  if(rpm!=250 && rpm!=-250 && rpm!=350 && rpm!=-350) return 0;
  int accepted=0;
  __disable_irq();
- if(ready && !expired && !m1_target &&
+ if(ready && !data.fault && !expired && !m1_target &&
     !cmd.x && !cmd.y && !cmd.w && !data.duty[0] && !data.duty[1] && !data.duty[2] &&
     fabsf(data.rpm[0])<4 && fabsf(data.rpm[1])<4 && fabsf(data.rpm[2])<4){
   ros=1;
@@ -74,7 +74,7 @@ int Chassis_CommandAt(Twist v,uint32_t received){
  uint32_t now=HAL_GetTick();
  check_velocity(now);
  int fresh=now-received<CMD_TIMEOUT_MS;
- int accepted=stop || (ready && fresh && !expired);
+ int accepted=stop || (ready && fresh && !data.fault && !expired);
  if(accepted){
   if(!stop) quiet_ticks=0;
   m1_target=0;
@@ -179,6 +179,76 @@ typedef struct {
 } Tracking;
 static Tracking track;
 
+// Compare signed progress against the preceding interval's target, never
+// against the next ramp step. Exclude stationary wheels and small trims.
+typedef struct {
+ float previous[3],progress[3],age;
+ unsigned samples[3];
+} Response;
+static Response response;
+static void balance_response(Twist v,int enabled,float dt,float cut[3]){
+ if(!enabled || !(dt>0.f && dt<=.05f)){
+  response=(Response){0};
+  return;
+ }
+ float peak=0.f;
+ for(int i=0;i<3;i++){
+  peak=fmaxf(peak,fabsf(data.target[i]));
+  if(data.target[i]*response.previous[i]<0.f &&
+     fabsf(data.target[i])>=20.f && fabsf(response.previous[i])>=20.f)
+   response=(Response){0};
+ }
+ float slow=1.2f,threshold=fmaxf(20.f,.30f*peak);
+ unsigned active=0;
+ for(int i=0;i<3;i++){
+  float prev=response.previous[i],goal=data.target[i];
+  response.previous[i]=goal;
+  if((i==0 && !v.y && !v.w) || fabsf(goal)<threshold ||
+     fabsf(prev)<20.f || prev*goal<=0.f){
+   response.progress[i]=0.f;
+   response.samples[i]=0;
+   continue;
+  }
+  float ratio=fminf(1.2f,fmaxf(0.f,data.rpm[i]/prev));
+  response.progress[i]+=dt/(.035f+dt)*(ratio-response.progress[i]);
+  if(response.samples[i]<4) response.samples[i]++;
+  if(response.samples[i]>=4){
+   slow=fminf(slow,response.progress[i]);
+   active++;
+  }
+ }
+ response.age=fminf(.35f,response.age+dt);
+ if(active<2 || response.age>=.35f) return;
+ float fade=fminf(1.f,(.35f-response.age)/.12f);
+ for(int i=0;i<3;i++){
+  if(response.samples[i]<4 || data.rpm[i]/data.target[i]<=slow+.08f) continue;
+  float gap=response.progress[i]-slow-.08f;
+  cut[i]=fade*fminf(.18f,fmaxf(0.f,.55f*gap));
+ }
+}
+
+// Latch until a hardware reset. Zero commands and keyboard repeats must
+// not restart a motor whose encoder has stopped reporting useful travel.
+static void check_response(float dt){
+ static float duration[3],travel[3];
+ static int direction[3];
+ for(int i=0;i<3 && !data.fault;i++){
+  float target=data.target[i];
+  int sign=target>0.f?1:-1;
+  if(sign!=direction[i] || fabsf(target)<40.f || sign*data.duty[i]<.20f){
+   duration[i]=travel[i]=0.f;
+   direction[i]=sign;
+  }
+  if(fabsf(target)<40.f || sign*data.duty[i]<.20f) continue;
+  duration[i]+=dt;
+  travel[i]+=sign*data.rpm[i]*dt;
+  if(duration[i]>=.299f){
+   if(travel[i]<4.f*duration[i]) data.fault=4U+i;
+   duration[i]=travel[i]=0.f;
+  }
+ }
+}
+
 // During a tap, even a small forward trim splits M2/M3 in both directions.
 // Yaw adds the same RPM to both, so keep that loop active throughout.
 static float side_steer(float steer,float uy,float dt,float *cut){
@@ -197,6 +267,16 @@ static float side_steer(float steer,float uy,float dt,float *cut){
  return 0.f;
 }
 
+// Integrate the same reference line while the wheels coast under zero PWM.
+// A new direction, timeout or invalid IMU discards the reference.
+static void integrate_line(float ux,float uy,Twist measured,float dt){
+ track.heading=clip(track.heading-measured.w*dt,.35f);
+ float normal=ux*measured.y-uy*measured.x;
+ float along=ux*measured.x+uy*measured.y;
+ track.cross=clip(track.cross+dt*(cosf(track.heading)*normal+
+                                 sinf(track.heading)*along),.05f);
+}
+
 // Wire axes are all the negatives of ROS axes. Thus requested minus
 // measured wire yaw is the physical CCW heading error, while BOTH planar
 // vectors are negated and their cross product keeps its sign.
@@ -213,7 +293,7 @@ static Twist track_twist(Twist v,Twist measured,float dt,float *side_cut){
  if(!v.x && !v.y && !v.w && ros && !m1_target && track.straight &&
     gyro && track.gyro && dt>0.f && dt<=.05f && track.idle+dt<.55f){
   track.idle+=dt;
-  track.heading=clip(track.heading-measured.w*dt,.35f);
+  integrate_line(track.ux,track.uy,measured,dt);
   track.rate=0.f;
   if(track.idle>.10f) track.age=track.bias=0.f;
   return v;
@@ -241,11 +321,7 @@ static Twist track_twist(Twist v,Twist measured,float dt,float *side_cut){
   track.heading=track.cross=track.bias=0.f;
   track.age=.35f;
  }else if(gyro && !fresh){
-  track.heading=clip(track.heading-measured.w*dt,.35f);
-  float cs=cosf(track.heading),sn=sinf(track.heading);
-  float normal=ux*measured.y-uy*measured.x;
-  float along=ux*measured.x+uy*measured.y;
-  track.cross=clip(track.cross+dt*(cs*normal+sn*along),.05f);
+  integrate_line(ux,uy,measured,dt);
  }
  // A rising command gets at most 200 ms of launch shaping. The envelope
  // is continuous above the 0.50 m/s calibration point as well.
@@ -311,6 +387,26 @@ static float side_start_weight(Twist v,int profile){
  float ahead=fmaxf(b,.5f*(b+c))-a;
  return fminf(1.f,fmaxf(0.f,1.f-ahead/SIDE_PROGRESS_GAP));
 }
+// A lower speed request or a rolling restart can leave the wheel faster
+// than its new setpoint. Only remove drive. Never command reverse torque.
+static int coast_wheel(int i,float goal,float rpm,float dt,int enabled){
+ static float previous[3],left[3];
+ float old=previous[i];
+ previous[i]=enabled?goal:0.f;
+ if(!enabled || !(dt>=.005f && dt<=.015f) || fabsf(goal)<10.f){
+  left[i]=0.f;
+  return 0;
+ }
+ float speed=goal>0.f?rpm:-rpm;
+ float target=fabsf(goal);
+ if(old*goal<=0.f || fabsf(old)-target>=fmaxf(8.f,.08f*fabsf(old)))
+  left[i]=.20f;
+ if(speed<=target+3.f) left[i]=0.f;
+ if(left[i]<=0.f) return 0;
+ left[i]-=dt;
+ return speed>target+fmaxf(4.f,.05f*target);
+}
+
 // 由1ms SysTick分频，串口格式化与发送不在此处执行
 void Chassis_Tick(void){
  static unsigned ticks;
@@ -326,9 +422,30 @@ void Chassis_Tick(void){
  for(int i=0;i<3;i++){
   data.total[i]+=(uint32_t)data.count[i];
  }
- data.actual=forward(data.rpm);
- data.actual.x-=TRACK_SIDE_SHEAR*lateral_mix(data.actual)*data.actual.y;
  data.imu=MPU6050_ReadZ(now,&data.gyro_z);
+ // For this three-wheel layout the sum of wheel speeds is 3*R*yaw_rate.
+ // Only classify an isolated M1 outlier with corroborating rear wheels.
+ // No estimated speed is ever fed to the wheel PID or used to prove rest.
+ static unsigned bad_m1;
+ float predicted=3.f*BASE_R*data.gyro_z*to_rpm-data.rpm[1]-data.rpm[2];
+ int reject=data.imu==IMU_OK && fabsf(data.rpm[0])>600.f &&
+            fabsf(data.rpm[0]-predicted)>450.f &&
+            fabsf(data.rpm[0])>1.75f*fmaxf(fabsf(data.rpm[1]),fabsf(data.rpm[2])) &&
+            fabsf(predicted)<500.f;
+ if(reject){
+  float wheels[3]={predicted,data.rpm[1],data.rpm[2]};
+  data.actual=forward(wheels);
+  data.m1_rejected++;
+  m1_target=0;
+  if(++bad_m1>=3U){
+   cmd=(Twist){0};
+   expired=1; // fresh zero required before accepting motion again
+  }
+ }else{
+  bad_m1=0;
+  data.actual=forward(data.rpm);
+ }
+ data.actual.x-=TRACK_SIDE_SHEAR*lateral_mix(data.actual)*data.actual.y;
  if(data.imu==IMU_OK) data.actual.w=data.gyro_z;
  area.x+=data.actual.x*dt;
  area.y+=data.actual.y*dt;
@@ -340,8 +457,15 @@ void Chassis_Tick(void){
    data.pulse_peak[i]=fmaxf(data.pulse_peak[i],fabsf(data.rpm[i]));
   if(now-m1_start>=600U) m1_target=0;
  }
- Twist v=command(now);
- if(expired) track=(Tracking){0};
+ // A rejected spike must not satisfy or trip the signed progress test.
+ // The zero target below resets that window on the next valid sample.
+ if(!reject) check_response(dt);
+ if(data.fault){
+  cmd=(Twist){0};
+  m1_target=0;
+ }
+ Twist v=(data.fault || reject) ? (Twist){0} : command(now);
+ if(expired || data.fault || reject) track=(Tracking){0};
  int moving=(v.x!=0.f || v.y!=0.f || v.w!=0.f);
  int profile=motion_profile(v,moving);
  float side_cut=0.f;
@@ -354,6 +478,12 @@ void Chassis_Tick(void){
   moving=1;
  }
  float side_weight=side_start_weight(v,profile);
+ int forward_run=profile==1 && v.x<=-.40f && !v.y && !v.w;
+ float cuts[3]={0};
+ balance_response(v,moving && !m1_target && ros &&
+                  ((!v.w && hypotf(v.x,v.y)>=.15f) || (!v.x && !v.y && v.w)),dt,cuts);
+ static unsigned still[3];
+ data.rolling=0;
  for(int i=0;i<3;i++){
   if(!moving) data.target[i]=0.f;
   // ROS 给定车体速度，逆运动学给出目标轮速，编码器反馈修正 PWM。
@@ -361,13 +491,17 @@ void Chassis_Tick(void){
   // from yaw correction must not trigger a loaded launch on each crossing.
   float correction=fabsf(v.y)+BASE_R*fabsf(v.w);
   int trim=i==0 && profile==1 && correction<=fminf(.04f,.08f*fabsf(v.x));
+  int run=i>0 && forward_run;
+  int coast=coast_wheel(i,data.target[i],data.rpm[i],dt,moving && ros && !m1_target);
   float duty=PID_StepBalanced(i,data.target[i],data.rpm[i],moving,
-                             trim ? M1_LINE_TRIM : profile,dt,side_weight);
+                             trim ? M1_LINE_TRIM : run ? FORWARD_RUN : profile,dt,side_weight);
+  if(coast) duty=0.f;
+  float reduction=cuts[i];
   // Only ease the leading follower while it is advancing. Never boost
   // the other motor, reverse the drive, or continue after a zero command.
   if(((i==1 && side_cut>0.f) || (i==2 && side_cut<0.f)) &&
      fabsf(data.target[i])>=START_MIN_RPM && data.rpm[i]*data.target[i]>0.f)
-   duty*=1.f-fabsf(side_cut);
+   reduction=fmaxf(reduction,fabsf(side_cut));
   // M1 was already at 75% while the other two wheels were taking up
   // slack on a loaded strafe. Reduce the leading wheel, never boost a laggard.
   if(i==0 && side_weight>0.f && track.age<.35f && data.imu==IMU_OK &&
@@ -375,10 +509,14 @@ void Chassis_Tick(void){
    float lead=data.rpm[0]/data.target[0]-
               .5f*(data.rpm[1]/data.target[1]+data.rpm[2]/data.target[2]);
    float cut=fminf(.22f,fmaxf(0.f,.65f*(lead-.10f)));
-   duty*=1.f-cut*fminf(1.f,(.35f-track.age)/.10f);
+   reduction=fmaxf(reduction,cut*fminf(1.f,(.35f-track.age)/.10f));
   }
-  data.duty[i]=Motor_Set(i,duty);
+  data.duty[i]=Motor_Set(i,duty*(1.f-reduction));
   data.ccr[i]=Motor_ReadPermille(i);
+  if(moving || data.ccr[i] || !(dt>=.005f && dt<=.015f) || !(fabsf(data.rpm[i])<4.f))
+   still[i]=0;
+  else if(still[i]<5) still[i]++;
+  if(!moving && still[i]<5) data.rolling|=1U<<i;
  }
  int quiet=!moving && dt>=.005f && dt<=.015f;
  for(int i=0;i<3;i++)

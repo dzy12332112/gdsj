@@ -228,10 +228,10 @@ void Serial_Task(void){
   // O 帧协议不变。另起一行上报控制器实际写入的占空比和编码器增量。
   if(n<=0 || n>=(int)sizeof odom) return;
   int used=snprintf(odom+n,sizeof odom-n,
-    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=0,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%d,hold=0,dirtest=0,gcal=3,ccr=%d/%d/%d",
+    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=%u,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%d,hold=0,dirtest=0,gcal=3,ccr=%d/%d/%d",
     (unsigned long)rx_bytes,(unsigned long)accepted,(unsigned long)rejected,
     (unsigned long)rx_errors,(unsigned long)last_error,(unsigned long)overruns,
-    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,
+    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,r.fault,
     MPU6050_Diag(r.imu),MPU6050_ProbeCount(),MPU6050_Id(0),MPU6050_Id(1),
     MPU6050_BusError(0),MPU6050_BusError(1),
     (unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_6),(unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_7),
@@ -249,9 +249,10 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=2,m2rev=12,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu",
+  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=2,m2rev=12,fwdr=4,br=1,roll=%u,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu,m1rej=%lu",
+                r.rolling,
                 (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
-                (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges);
+                (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges,(unsigned long)r.m1_rejected);
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
   for(int i=0;i<3;i++){

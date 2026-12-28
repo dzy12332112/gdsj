@@ -53,8 +53,9 @@ void Encoder_Init(void){
  TIM_ClockConfigTypeDef clk={0};
  clk.ClockSource=TIM_CLOCKSOURCE_TI2;
  clk.ClockPolarity=TIM_CLOCKPOLARITY_RISING;
- clk.ClockFilter=4;
  for(unsigned i=0;i<3;i++){
+  // Reject short spikes on PA1/TIM2 only. Keep the original M2/M3 filters.
+  clk.ClockFilter=i==0 ? 12U : 4U;
   const Input *in=&inputs[i];
   // 保留CubeMX给B脚配置的CH2复用，运行时把正交模式切换为TI2外部时钟。
   GPIO_InitTypeDef pin={0};

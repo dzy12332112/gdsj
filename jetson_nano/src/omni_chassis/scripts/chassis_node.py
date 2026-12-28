@@ -84,6 +84,7 @@ def velocity_frame(v):
 class Bridge(object):
     def __init__(self):
         self.path = stable_port(rospy.get_param('~port', '/dev/ttyUSB0'))
+        self.nav_odom_guard = rospy.get_param('~nav_odom_guard', False)
         self.tf = tf.TransformBroadcaster()
         self.lock = threading.Lock()
         self.x = self.y = self.yaw = 0.0
@@ -99,6 +100,7 @@ class Bridge(object):
         # Keep the ROS publishers and pose. The first new O frame has dt=0.
         self.port = self.write_error = None
         self.last = self.debug_origin = None
+        self.odom_rejected = False
         self.control_ready = False
         self.odom_time = self.diag_time = self.last_status = None
         self.last_up = self.diag_rx = None
@@ -250,6 +252,9 @@ class Bridge(object):
                 if self.syncing:
                     self.sync_locked(fields, healthy, now)
                 suffix = ',bridge=sync' if self.syncing else ''
+                if self.odom_rejected:
+                    suffix += ',odom_rejected=1'
+                    self.odom_rejected = False
                 if (self.recovering and healthy and fields.get(b'ccr') == b'0/0/0'
                         and fields.get(b'V') == b'0.000/0.000/0.000'):
                     self.recovery_done.set()
@@ -285,6 +290,15 @@ class Bridge(object):
         now = rospy.Time.now()
         dt = (now - self.last).to_sec() if self.last is not None else 0
         self.last = now
+        # Navigation is capped at 1.50 m/s. Discard implausible O frames
+        # before integration without extending freshness or replaying dt.
+        if getattr(self, 'nav_odom_guard', False) and math.hypot(vx, vy) > 1.8:
+            with self.lock:
+                self.odom_rejected = self.needs_zero = True
+                self.last_motion = None
+                self.write_locked(ZERO)
+            rospy.logwarn_throttle(1., 'Rejected navigation odometry %.2f/%.2f m/s' % (vx, vy))
+            return
         # 中点法将车体速度转到里程计坐标系，断线期间不外推
         # 只积分间隔小于 0.25 秒的有效里程计数据，避免跨断线时段推算位移。
         if 0 < dt < 0.25:

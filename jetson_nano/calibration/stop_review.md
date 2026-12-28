@@ -40,6 +40,6 @@ python3 calibration/analyze_stops.py calibration/side_20261224_222658/live.jsonl
 python3 calibration/analyze_stops.py calibration/t3.jsonl
 ```
 
-将文件路径替换为新记录即可。previous_V 使用板端坐标。quiet_ms 是进入低轮速的时间，encoder_net_cm 是轮速折算值。laser_net_cm 以扫描开始后约 60 ms 为中点，按相邻扫描配准并校正雷达前移 3 cm。laser_after_quiet_cm 只使用随后 400 ms 低轮速窗口内完整的扫描。空值表示证据不足。两种时基有串口传输和 ROS 调度误差，激光估计需与视频核对。
+当前工具默认雷达前移 9 cm。复现本文旧结果时加 `--laser-x 0.03`。previous_V 使用板端坐标。quiet_ms 是进入低轮速的时间，encoder_net_cm 是轮速折算值。laser_net_cm 以扫描开始后约 60 ms 为中点，按相邻扫描配准并校正雷达前移 3 cm。laser_after_quiet_cm 只使用随后 400 ms 低轮速窗口内完整的扫描。空值表示证据不足。两种时基有串口传输和 ROS 调度误差，激光估计需与视频核对。
 
 restart 表示低轮速确认前又有非零指令，gap 表示诊断间隔超过 75 ms 或时钟回退，end 表示记录中断。output_at_zero 表示零速诊断中仍有非零目标或输出，需检查下一控制周期和后续指令。首帧可能早于控制循环更新。

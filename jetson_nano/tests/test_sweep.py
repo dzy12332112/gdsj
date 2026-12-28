@@ -15,7 +15,7 @@ import sweep as s
 def room(x=0, y=0, h=0):
     mm = []
     step = math.pi / 180
-    x, y = s.compose((x, y, h), (0.03, 0, 0))[:2]
+    x, y = s.compose((x, y, h), (0.09, 0, 0))[:2]
     for i in range(360):
         a = h + i * step
         u, v = math.cos(a), math.sin(a)

@@ -14,6 +14,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+LASER_X = 0.09
 NAV = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
@@ -108,8 +109,8 @@ def simulate():
                 for i in range(561):
                     f = (560-i)/560.
                     h = yaw0+f*(yaw-yaw0)
-                    lx = x0+f*(x-x0)+.03*math.cos(h)
-                    ly = y0+f*(y-y0)+.03*math.sin(h)
+                    lx = x0+f*(x-x0)+LASER_X*math.cos(h)
+                    ly = y0+f*(y-y0)+LASER_X*math.sin(h)
                     a = h+i*s.angle_increment
                     c, b = math.cos(a), math.sin(a)
                     dx = ((2.95 if c > 0 else -1.95)-lx)/c if abs(c) > 1e-6 else 1e6
@@ -216,7 +217,7 @@ def main():
         port = str(sock.getsockname()[1])
         sock.close()
         os.environ.update(ROS_MASTER_URI='http://127.0.0.1:'+port, ROS_IP='127.0.0.1',
-                          ROS_HOME=folder, OMNI_LOG_DIR=folder, LASER_POSE='0.03 0 0.15 0 0 0')
+                          ROS_HOME=folder, OMNI_LOG_DIR=folder, LASER_POSE='%.2f 0 0.15 0 0 0' % LASER_X)
         for key in ('ROS_HOSTNAME', 'NAV_SPEED', 'NAV_YAW_RATE', 'ROBOT_RADIUS'):
             os.environ.pop(key, None)
         with open(os.path.join(folder, 'test.log'), 'w') as log:

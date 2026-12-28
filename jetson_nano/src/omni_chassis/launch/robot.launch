@@ -13,16 +13,19 @@
   <node pkg="omni_chassis" type="chassis_node.py" name="chassis" respawn="true" respawn_delay="2" output="screen">
     <!-- BASE_PORT 指定连接 STM32 的底盘串口。 -->
     <param name="port" value="$(optenv BASE_PORT /dev/ttyUSB0)"/>
+    <param name="nav_odom_guard" type="bool" value="$(eval arg('mode') == 'nav')"/>
     <remap if="$(eval arg('mode') == 'nav')" from="/cmd_vel" to="/navigation/cmd_vel"/>
   </node>
   <!-- 车体原点为质心在地面的投影，X 向前、Y 向左、Z 向上。
        LASER_POSE 按 X、Y、Z（米）、偏航、俯仰、横滚（弧度）填写雷达安装位姿。 -->
   <node pkg="tf2_ros" type="static_transform_publisher" name="laser_tf"
-    args="$(optenv LASER_POSE 0.03 0 0.15 0 0 0) base_link laser_link"/>
+    args="$(optenv LASER_POSE 0.09 0 0.15 0 0 0) base_link laser_link"/>
   <!-- IMU_POSE 与雷达位姿的顺序和单位相同，IMU 高度尚未实测。 -->
   <node pkg="tf2_ros" type="static_transform_publisher" name="imu_tf"
     args="$(optenv IMU_POSE -0.07 0.03 0 0 0 0) base_link imu_link"/>
-  <node pkg="lslidar_driver" type="lslidar_driver_node" name="lslidar_driver_node" output="screen" required="true">
+  <node pkg="lslidar_driver" type="lslidar_driver_node" name="lslidar_driver_node" output="screen"
+        required="$(eval arg('mode') not in ['nav', 'amcl'])"
+        respawn="$(eval arg('mode') in ['nav', 'amcl'])" respawn_delay="2">
     <!-- LASER_PORT 指定激光雷达串口。 -->
     <param name="serial_port" value="$(optenv LASER_PORT /dev/ttyACM0)"/>
     <rosparam>

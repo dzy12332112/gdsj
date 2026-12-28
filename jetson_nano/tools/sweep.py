@@ -11,6 +11,7 @@ from math import atan2, cos, degrees, hypot, isinf, isnan, radians, sin
 
 from sweep_laser import fit
 
+LASER_X = 0.09  # metres ahead of base_link
 ROOT = os.path.expanduser("~/sweep1584")
 SPEEDS = (0.05, 0.10, 0.15, 0.20, 0.24, 0.30, 0.40, 0.50, 0.65, 0.80, 1.0, 1.2)
 COLUMNS = (
@@ -97,10 +98,10 @@ def compose(p, delta):
 
 
 def register(ref, scan, guess):
-    # The laser is 3 cm ahead of the body origin.
+    # Transform the initial guess and the fit between body and laser origins.
     x, y, h = guess
-    dx, dy, a, n, mm = fit(ref, scan, (x + 0.03 * (cos(h) - 1), y + 0.03 * sin(h), h))
-    pos = dx + 0.03 * (1 - cos(a)), dy - 0.03 * sin(a), wrap(a)
+    dx, dy, a, n, mm = fit(ref, scan, (x + LASER_X * (cos(h) - 1), y + LASER_X * sin(h), h))
+    pos = dx + LASER_X * (1 - cos(a)), dy - LASER_X * sin(a), wrap(a)
     require(n >= 80 and mm <= 20, "laser fit weak (%d points, %.1f mm)" % (n, mm))
     require(
         hypot(pos[0] - x, pos[1] - y) < 0.07 + 0.3 * hypot(x, y) and abs(wrap(a - h)) < radians(7),
@@ -117,8 +118,8 @@ def clearance(scan, a, distance):
         if not mm:
             continue
         b = scan[3] + i * scan[4] - a
-        x = 0.001 * mm * cos(b) + 0.03 * cos(a)
-        y = 0.001 * mm * sin(b) - 0.03 * sin(a)
+        x = 0.001 * mm * cos(b) + LASER_X * cos(a)
+        y = 0.001 * mm * sin(b) - LASER_X * sin(a)
         if cos(b) > 0.96:
             seen += 1
         require(not (-0.2 < x < distance + 0.65 and abs(y) < 0.40), "obstacle near path")

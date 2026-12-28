@@ -17,7 +17,7 @@ import nav_sim
 
 modules = mock_ros()
 modules.update({'actionlib': NS(), 'tf2_ros': NS(),
-                'actionlib_msgs.msg': NS(GoalStatus=NS(PENDING=0, ACTIVE=1, SUCCEEDED=3)),
+                'actionlib_msgs.msg': NS(GoalStatus=NS(PENDING=0, ACTIVE=1, PREEMPTED=2, SUCCEEDED=3, ABORTED=4, RECALLED=8)),
                 'move_base_msgs.msg': NS(MoveBaseAction=object, MoveBaseGoal=NS),
                 'sensor_msgs.msg': NS(LaserScan=object)})
 modules['nav_msgs.msg'].OccupancyGrid = object
@@ -76,6 +76,282 @@ def ready():
     return m
 
 
+class EscapeTests(unittest.TestCase):
+    def setUp(self):
+        n = self.n = nav.Navigation.__new__(nav.Navigation)
+        n.lock, n.monitor, n.sent = threading.RLock(), ready(), 9.5
+        n.radius, n.last_motion, n.last_status = .10, None, 10.
+        n.monitor.grid.match = lambda *args: .95
+        n.connected, n.max_trans, n.max_yaw = True, .70, .60
+        n.check_scan = lambda t: None
+        n.monitor.goal_xy = (1.5, 0.)
+        n.result = 'active'
+        self.values, self.actions = [], []
+        n.out = NS(publish=lambda v: self.values.append((v.linear.x, v.linear.y, v.angular.z)),
+                   get_num_connections=lambda: 1)
+        n.client = NS(get_state=lambda: 1, cancel_goal=lambda: self.actions.append('cancel'))
+        n.status = NS(publish=lambda msg: None)
+        self.plan = twist()
+        self.plan.linear.x = .7
+        self.plan._connection_header = {'callerid': '/move_base'}
+
+    def step(self, t, obstacle=0, rear=None, yaw=0., fresh=True):
+        n, m = self.n, self.n.monitor
+        m.odom = m.diag = n.tf_stamp = t
+        if fresh:
+            s = scan(t)
+            if obstacle is not None:
+                s.ranges[obstacle:obstacle+2] = [.20, .21]
+            if rear is not None:
+                if getattr(self, 'wide', False):
+                    s.ranges[45:136] = [rear]*91
+                else:
+                    s.ranges[80:101] = [rear]*21
+            base = (getattr(self, 'x', 0.), 0., yaw)
+            m.observe(s, base, base, t)
+        with patch.object(nav, 'clock', return_value=t), patch.object(
+                nav.rospy, 'get_time', return_value=t, create=True):
+            n.tick()
+            n.velocity(self.plan)
+        return self.values[-1]
+
+    def alignment_step(self, i, score, estimate_now=False):
+        t = 10.+i*.1
+        m = self.n.monitor
+        m.grid.match = lambda *args: score
+        if estimate_now:
+            m.estimate(estimate(t))
+        with patch.object(nav.rospy, 'Time', NS(now=lambda: t), create=True):
+            return self.step(t, None)
+
+    def test_abort_reports_target_and_planner_reason_and_stops(self):
+        n = self.n
+        n.client.get_state = lambda: nav.GoalStatus.ABORTED
+        n.client.get_goal_status_text = lambda: 'No valid plan\nfound'
+        n.monitor.goal_xy = (.06666663, .03333348)
+        self.assertEqual(self.step(10., None), (0., 0., 0.))
+        self.assertEqual(n.result, 'ended (4) goal=(0.067,0.033) No valid plan found')
+        self.assertIsNone(n.sent)
+        self.assertFalse(self.actions)
+
+    def test_jitter_is_limited_but_does_not_drop_goal(self):
+        for i, score in enumerate([.37,.40,.42,.41,.39,.41,.38,.40]):
+            self.assertEqual(self.alignment_step(i, score), (.48, 0., 0.))
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.alignment_step(8, .38), (0., 0., 0.))
+        self.assertEqual(self.actions, ['cancel'])
+        self.assertIsNotNone(self.n.sent)
+
+    def test_wait_and_replan_once_after_stationary_amcl(self):
+        n = self.n
+        n.saved_goal = NS(target_pose=NS(header=header(9.5), pose=pose(1.5,0.,.6)))
+        n.client.send_goal = lambda goal: self.actions.append(goal)
+        self.assertEqual(self.alignment_step(0,.34), (0.,0.,0.))
+        n.client.get_state = lambda: nav.GoalStatus.PREEMPTED
+        for i in range(1, 61):
+            self.assertEqual(self.alignment_step(i, .12), (0.,0.,0.))
+        self.assertEqual(n.result, nav.HOLD_REASON)
+        for i in range(61, 65):
+            self.alignment_step(i, .60)
+        self.assertEqual(self.actions, ['cancel'])
+        self.alignment_step(65, .38, True)
+        self.alignment_step(66, .60)
+        self.alignment_step(67, .60)
+        self.assertEqual(self.actions, ['cancel'])
+        self.alignment_step(68, .60)
+        self.assertEqual(self.actions, ['cancel', n.saved_goal])
+        self.assertAlmostEqual(n.saved_goal.target_pose.header.stamp, 16.8)
+        self.assertAlmostEqual(nav.pose_xyh(n.saved_goal.target_pose.pose)[2], .6)
+        self.assertTrue(all(v == (0.,0.,0.) for v in self.values))
+        n.client.get_state = lambda: nav.GoalStatus.ACTIVE
+        self.assertEqual(self.alignment_step(69, .60), (.48,0.,0.))
+        self.assertEqual(len(self.actions), 2)
+
+    def test_measured_amcl_spike_holds_then_replans(self):
+        n = self.n
+        n.saved_goal = NS(target_pose=NS(header=header(9.5), pose=pose(1.5)))
+        n.client.send_goal = lambda goal: self.actions.append('resumed')
+        self.alignment_step(0, .22)
+        n.monitor.sigma = (1.081, .623, .360)
+        for i in range(1, 12):
+            self.assertEqual(self.alignment_step(i, .18 if i < 6 else .91), (0.,0.,0.))
+        self.assertIsNotNone(n.sent)
+        self.assertEqual(self.actions, ['cancel'])
+        for i in range(12, 15):
+            self.alignment_step(i, .92, True)
+        self.assertEqual(self.actions, ['cancel', 'resumed'])
+
+    def test_rejected_odom_holds_instead_of_dropping_goal(self):
+        m = self.n.monitor
+        m.feedback(diag(1550)+',odom_rejected=1', 10.)
+        self.assertEqual(m.reason(10.,10.), nav.HOLD_REASON)
+        self.assertIsNone(m.idle_since)
+        self.assertEqual(m.matches, 0)
+
+    def test_manual_override_during_alignment_drops_saved_goal(self):
+        self.alignment_step(0, .12)
+        self.n.manual(None)
+        for i in range(1, 10):
+            self.assertEqual(self.alignment_step(i, .8, True), (0.,0.,0.))
+        self.assertIsNone(self.n.saved_goal)
+        self.assertIsNone(self.n.sent)
+
+    def test_scan_loss_or_fault_during_hold_prevents_restart(self):
+        for cause in ('scan', 'fault', 'cancel'):
+            self.setUp()
+            self.n.saved_goal = NS(target_pose=NS(header=header(9.5), pose=pose(1.5)))
+            self.alignment_step(0, .20)
+            if cause == 'scan':
+                self.step(10.3, None, fresh=False)
+            elif cause == 'fault':
+                self.n.monitor.fault = 'fault=1'
+                self.alignment_step(1, .50)
+                self.n.monitor.fault = ''
+            else:
+                with patch.object(nav, 'TriggerResponse', lambda *args: args):
+                    self.n.cancel(None)
+            self.assertIsNone(self.n.saved_goal)
+            self.assertIsNone(self.n.sent)
+            for i in range(4, 12):
+                self.assertEqual(self.alignment_step(i, .85, True), (0.,0.,0.))
+
+    def test_blocked_goal_after_alignment(self):
+        self.alignment_step(0, .12)
+        self.n.monitor.grid.data[20*40+35] = 100
+        for i in range(1, 10):
+            self.alignment_step(i, .8, True)
+        self.assertIsNone(self.n.sent)
+        self.assertIn('goal obstructed', self.n.result)
+
+    def stall(self, start, **kwargs):
+        if start < 10.:
+            self.n.monitor.match_stamp = self.n.monitor.match_time = start-.1
+        for i in range(5):
+            self.step(start+i*.1, **kwargs)
+
+    def start(self, **kwargs):
+        self.stall(9.5, **kwargs)
+        for t in (10., 10.1, 10.2):
+            self.assertEqual(self.step(t, **kwargs), (0., 0., 0.))
+        return self.step(10.3, **kwargs)
+
+    def test_back_away_from_mapped_wall_and_resume_once(self):
+        self.n.monitor.grid.data[20*40+22] = 100
+        self.assertEqual(self.start(), (-.4, 0., 0.))
+        for t in (10.4, 10.5, 10.6):
+            self.assertEqual(self.step(t, None), (-.4, 0., 0.))
+        self.x = -.10
+        for t in (10.64, 10.75, 10.85):
+            self.assertEqual(self.step(t, None), (0., 0., 0.))
+        self.assertEqual(self.step(10.95, None), (.48, 0., 0.))
+        self.assertEqual(self.actions, [])
+        self.stall(11.05)
+        self.assertEqual(self.values[-1], (0., 0., 0.))
+        self.assertEqual(self.actions, ['cancel'])
+
+    def test_passing_close_by_and_stationary_without_commands(self):
+        for i in range(10):
+            self.x = i*.04
+            self.assertGreater(self.step(10.+i*.1)[0], 0.)
+        self.assertIsNone(self.n.monitor.escape)
+        self.plan.linear.x = 0.
+        self.x = .42
+        for i in range(10):
+            self.assertEqual(self.step(11.+i*.1), (0., 0., 0.))
+        self.assertIsNone(self.n.monitor.escape)
+
+    def test_viewer_process_identity(self):
+        import io
+        files = {'owners': '12 1000\n13 2000\n',
+                 '/proc/12/stat': '12 (bash) S ' + '0 '*18 + '1000 0',
+                 '/proc/13/stat': '13 (rviz) S ' + '0 '*18 + '2000 0'}
+        with patch.dict(os.environ, OMNI_NAV_VIEWER='owners'), patch(
+                'builtins.open', side_effect=lambda path: io.StringIO(files[path])):
+            self.assertTrue(nav.viewer_alive())
+            files['/proc/13/stat'] = files['/proc/13/stat'].replace('2000', '3000')
+            self.assertFalse(nav.viewer_alive())
+            files['owners'] = ''
+            self.assertFalse(nav.viewer_alive())
+
+    def test_viewer_loss_cancels_without_exiting_and_can_reconnect(self):
+        self.start()
+        with patch.dict(os.environ, OMNI_NAV_VIEWER='missing-viewer'):
+            self.assertEqual(self.step(10.4), (0., 0., 0.))
+            self.assertEqual(self.n.result, 'viewer disconnected')
+        self.assertIsNone(self.n.sent)
+        with patch.object(nav, 'clock', return_value=10.41), patch.object(
+                nav.rospy, 'get_time', return_value=10.41, create=True):
+            self.n.client.send_goal = lambda goal: self.actions.append('sent')
+            self.n.goal(NS(header=header(10.41), pose=pose(.5, .5)))
+        self.assertEqual(self.actions, ['cancel', 'sent'])
+
+    def test_dwa_zero_after_contact(self):
+        self.step(10.)
+        self.step(10.1)
+        self.step(10.2)
+        self.plan.linear.x = 0.
+        for i in range(3, 9):
+            self.step(10.+i*.1)
+        self.assertEqual(self.values[-1], (-.4, 0., 0.))
+
+    def test_lost_contact_during_braking_does_not_resume(self):
+        self.stall(9.5)
+        self.step(10.)
+        for t in (10.1, 10.2, 10.3):
+            self.assertEqual(self.step(t, None), (0., 0., 0.))
+        self.assertIsNone(self.n.sent)
+
+    def test_no_displacement_does_not_resume(self):
+        self.start()
+        for t in (10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.):
+            self.step(t, None)
+        self.assertIn('displacement', self.n.result)
+        self.assertIsNone(self.n.sent)
+
+    def test_side_contact_rotated_base_and_manual_stop(self):
+        vx, vy, wz = self.start(obstacle=45, yaw=math.pi/2)
+        self.assertAlmostEqual(vx, 0.)
+        self.assertAlmostEqual(vy, -.4)
+        self.assertEqual(wz, 0.)
+        self.n.manual(None)
+        self.assertEqual(self.values[-1], (0., 0., 0.))
+        self.assertIsNone(self.n.monitor.escape)
+        self.assertIsNone(self.n.sent)
+
+    def test_diagonal_escape_around_rear_obstacle(self):
+        vx, vy, wz = self.start(rear=.32)
+        self.assertLess(vx, 0.)
+        self.assertGreater(abs(vy), .1)
+        self.assertAlmostEqual(math.hypot(vx, vy), nav.MIN_TRANS)
+        self.assertEqual(wz, 0.)
+
+    def test_blocked_or_blind(self):
+        for rear in (.32, float('inf')):
+            self.setUp()
+            self.wide = True
+            self.assertEqual(self.start(rear=rear), (0., 0., 0.))
+            self.assertIn('blocked', self.n.result)
+            self.assertIsNone(self.n.sent)
+
+    def test_unknown_map(self):
+        for j in range(40):
+            self.n.monitor.grid.data[j*40+17] = -1
+        self.assertEqual(self.start(), (0., 0., 0.))
+        self.assertIn('blocked', self.n.result)
+
+    def test_new_obstacle_interrupts_escape(self):
+        self.start()
+        self.assertEqual(self.step(10.4, rear=.32), (0., 0., 0.))
+        self.assertIsNone(self.n.sent)
+
+    def test_stale_scan_interrupts_escape(self):
+        self.start()
+        for t in (10.4, 10.5, 10.56):
+            self.step(t, fresh=False)
+        self.assertEqual(self.values[-1], (0., 0., 0.))
+        self.assertEqual(self.n.result, 'stale scan/TF')
+
+
 class NavigationTests(unittest.TestCase):
     def test_n10_deskew_uses_reverse_order_and_odom_not_map_jumps(self):
         g = nav.Grid(NS(header=header(0), data=[0]*400**2,
@@ -125,71 +401,32 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(limit((0.,0.,0.), last), (0.,0.,0.))
         self.assertEqual(limit((1.,0.,0.), (9.99,(0.,0.,.5)))[0], .48)
 
-    def test_pause_zero_until_three_fresh_scans_or_cancel(self):
-        n = nav.Navigation.__new__(nav.Navigation)
-        n.lock, n.monitor, n.sent = threading.RLock(), ready(), 9.5
-        n.result, n.last_motion, n.last_status = 'active', 9.94, 10.
-        n.connected, n.max_trans, n.max_yaw = True, .70, .60
-        n.check_scan = lambda t: None
-        m = n.monitor
-        m.goal_xy = (1.5, 0.)
-        values, cancelled = [], []
-        n.out = NS(publish=lambda msg: values.append(msg.linear.x), get_num_connections=lambda: 1)
-        n.client = NS(get_state=lambda: 1, cancel_goal=lambda: cancelled.append(True))
-        msg = twist()
-        msg._connection_header = {'callerid':'/move_base'}
-        msg.linear.x = .70
-        def step(t, score):
-            m.odom = m.diag = n.tf_stamp = t
-            m.grid.match = lambda *args: score
-            m.observe(scan(t), (0,0,0), (0,0,0), t)
-            with patch.object(nav, 'clock', return_value=t), patch.object(
-                    nav.rospy, 'get_time', return_value=t, create=True):
-                n.tick()
-                n.velocity(msg)
-        step(10., .34)
-        self.assertEqual(n.result, nav.HOLD_REASON)
-        step(10.1, .49)
-        step(10.2, .50)
-        self.assertTrue(values and all(v == 0 for v in values))
-        self.assertEqual(cancelled, [])
-        step(10.3, .51)
-        self.assertEqual(values[-1], .48)
-        step(10.4, .34)
-        step(10.49, .10)
-        self.assertEqual(values[-1], 0.)
-        self.assertIsNone(n.sent)
-        self.assertEqual(cancelled, [True])
-
-    def test_alignment_pause_cannot_mask_faults_or_extend_deadline(self):
-        for cause in ('weak twice','invalid cell','hard loss','scan gap','timeout','stale TF'):
+    def test_alignment_pause_cannot_mask_faults(self):
+        for cause in ('invalid cell','scan gap','stale TF','stale feedback'):
             m = ready()
             m.goal_xy = (1.,0.)
             def observe(t, score):
                 m.grid.match = lambda *a: score
                 m.odom = m.diag = t
                 m.observe(scan(t), (0,0,0), (0,0,0), t)
+            observe(10., .34)
+            self.assertEqual(m.reason(10.,10.), nav.HOLD_REASON)
             if cause == 'invalid cell':
                 m.grid.data[20*40+20] = -1
-            observe(10., .1 if cause == 'hard loss' else .34)
-            t = 10.
-            if cause == 'weak twice':
-                t = 10.1
-                observe(t, .39)
+                observe(10.1, .55)
+                self.assertEqual(m.reason(10.1,10.1), 'check laser/map alignment')
             elif cause == 'scan gap':
-                t = 10.25
-                observe(t, .55)
-            elif cause == 'timeout':
-                for t in (10.22,10.44,10.66):
-                    observe(t, .55)
-            elif cause == 'stale TF':
+                observe(10.25, .55)
+                self.assertEqual(m.reason(10.25,10.25), 'check laser/map alignment')
+            elif cause == 'stale feedback':
+                m.diag = 9.5
+                self.assertEqual(m.reason(10.,10.), 'stale chassis')
+            else:
                 n = nav.Navigation.__new__(nav.Navigation)
                 n.monitor, n.tf_stamp, n.client = m, 9.5, None
-                with patch.object(nav, 'clock', return_value=t), patch.object(
-                        nav.rospy, 'get_time', return_value=t, create=True):
+                with patch.object(nav, 'clock', return_value=10.), patch.object(
+                        nav.rospy, 'get_time', return_value=10., create=True):
                     self.assertEqual(n.reason(), 'stale map TF')
-                continue
-            self.assertEqual(m.reason(t,t), 'check laser/map alignment', cause)
 
     def test_grid(self):
         g = grid()
@@ -518,6 +755,9 @@ class NavigationTests(unittest.TestCase):
             radius = launch.find("arg[@name='radius']")
             self.assertEqual(radius.get('default'), '$(optenv ROBOT_RADIUS 0.10)')
         cfg = yaml.safe_load((NAV/'config/nav.yaml').read_text(encoding='utf8'))
+        for node in tree.findall('node'):
+            self.assertEqual(node.get('respawn'), 'true')
+            self.assertNotEqual(node.get('required'), 'true')
         planner = tree.find("node[@name='move_base']")
         self.assertEqual(planner.find('rosparam').get('subst_value', 'false'), 'false')
         for name in ('global_costmap', 'local_costmap'):
@@ -526,10 +766,19 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(radius.get('type'), 'double')
             self.assertNotIn('robot_radius', cfg[name])
             self.assertEqual(cfg[name]['inflation']['inflation_radius'], .10)
+            displays = yaml.safe_load((NAV/'rviz/navigation.rviz').read_text())['Visualization Manager']['Displays']
+            self.assertTrue(any(d.get('Topic') == '/move_base/'+name+'/costmap' and
+                                d.get('Color Scheme') == 'costmap' and d['Enabled']
+                                for d in displays))
         self.assertEqual(cfg['base_global_planner'], 'global_planner/GlobalPlanner')
         self.assertTrue(cfg['GlobalPlanner']['use_grid_path'])
         self.assertTrue(cfg['GlobalPlanner']['old_navfn_behavior'])
         self.assertFalse(cfg['GlobalPlanner']['allow_unknown'])
+        self.assertFalse(cfg['recovery_behavior_enabled'])
+        self.assertFalse(cfg['clearing_rotation_allowed'])
+        self.assertEqual([p['type'] for p in cfg['global_costmap']['plugins']],
+                         ['costmap_2d::StaticLayer', 'costmap_2d::InflationLayer'])
+        self.assertNotIn('obstacles', cfg['global_costmap'])
         for name in ('navigation.rviz', 'robot.rviz'):
             manager = yaml.safe_load((NAV/'rviz'/name).read_text())['Visualization Manager']
             self.assertIn('/move_base/GlobalPlanner/plan',

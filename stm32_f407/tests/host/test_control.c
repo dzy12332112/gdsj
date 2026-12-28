@@ -65,10 +65,14 @@ static Twist targets(Report r){
  return (Twist){(b-c)/1.73205081f,(2*a-b-c)/3.f,(a+b+c)/(3.f*BASE_R)};
 }
 static void test_tracking(void){
+ // Feed small, nonzero rolling speeds for long tracking fixtures.
+ // Complete loss of feedback is tested separately with each motor.
+
  imu=IMU_OK;
  for(int d=-1;d<=1;d+=2){
   const char *straight=d>0?"V,0.5,0,0\n":"V,-0.5,0,0\n";
   stop();
+  simulated[0]=0;simulated[1]=10.f*d;simulated[2]=-10.f*d;
   send_frame(straight);
   assert(fabsf(targets(advance(10)).x-.2f*d)<.001f);
   // A 10 Hz planner must not restart the ramp on each update.
@@ -87,6 +91,9 @@ static void test_tracking(void){
   assert(fabsf(u.w)<.001f && fabsf(u.y)<.001f);
   imu=IMU_OK;
   stop();
+  simulated[0]=20.f*d;
+  simulated[1]=(-10.f+17.320508f*TRACK_SIDE_SHEAR)*d;
+  simulated[2]=(-10.f-17.320508f*TRACK_SIDE_SHEAR)*d;
   send_frame(d>0?"V,0,0.5,0\n":"V,0,-0.5,0\n");
   u=targets(advance(10));
   assert(u.w*d>0 && fabsf(u.x)<.00001f);
@@ -108,6 +115,7 @@ static void test_tracking(void){
   stop();
   gyro=0;
  }
+ simulated[0]=0;simulated[1]=10;simulated[2]=-10;
  // Same-direction packet gaps must not redefine the initial heading.
  // All zero ticks, including those with rotation, must remain unpowered.
  for(int hold=30;hold<=630;hold+=300){
@@ -130,6 +138,7 @@ static void test_tracking(void){
   assert(fabsf(targets(advance(10)).w)<.001f);
   stop();
  }
+ memset(simulated,0,sizeof simulated);
  // Moving input with zero command must not trigger yaw correction.
  // Sample two distinct 10 ms readings between UART updates.
  advance(50-now_ms%50+10);
@@ -157,6 +166,11 @@ static int replay_tracking(void){
              &simulated[0],&simulated[1],&simulated[2])==7){
   assert(Chassis_Command(v));
   Report r=advance(10);
+  if(r.fault){
+   off(r);
+   fprintf(stderr,"feedback fault %u at tick %u, outputs off\n",r.fault,frames+1);
+   return 2;
+  }
   if(!v.x && !v.y && !v.w) off(r);
   Twist u=targets(r);
   for(int i=0;i<3;i++) assert(isfinite(r.duty[i]) && fabsf(r.duty[i])<=1.f);
@@ -164,6 +178,56 @@ static int replay_tracking(void){
   frames++;
  }
  return frames ? 0 : 1;
+}
+static void test_response(void){
+ // On a pure rotation all targets are equal. Move the leading wheel
+ // between all three positions and verify the others retain their PID.
+ for(int lead=0;lead<3;lead++) for(int d=-1;d<=1;d+=2){
+  imu=IMU_OFF;gyro=0;
+  memset(simulated,0,sizeof simulated);
+  stop();off(advance(600));
+  Report r[40];
+  for(int t=0;t<40;t++){
+   if(t%5==0) send_frame(d>0?"V,0,0,1.6\n":"V,0,0,-1.6\n");
+   for(int i=0;i<3;i++) simulated[i]=t?d*(i==lead && t<22?45.f:10.f):0.f;
+   r[t]=advance(10);
+  }
+  stop();
+  for(int i=0;i<3;i++){
+   int cuts=0;
+   for(int t=0;t<40;t++){
+    float base=fabsf(PID_Step(i,r[t].target[i],r[t].rpm[i],1,0,.01f));
+    float actual=fabsf(r[t].duty[i]);
+    assert(actual>=.82f*base-1e-5f && actual<=base+1e-5f);
+    if(actual<base-1e-5f){
+     assert(i==lead && t>=4 && t<22);
+     cuts++;
+    }
+   }
+   assert((cuts>0)==(i==lead));
+   PID_Step(i,0,0,0,0,.01f);
+  }
+ }
+ memset(simulated,0,sizeof simulated);stop();
+ puts("PASS three-wheel encoder balance, both signs, recovery and reset");
+}
+static int test_missing(int missing){
+ imu=IMU_OK;
+ for(int i=0;i<3;i++) simulated[i]=i==missing?0.f:70.f;
+ for(int t=0;t<70 && !Chassis_Report().fault;t++){
+  if(t%5==0) send_frame("V,0,0,1.6\n");
+  advance(10);
+ }
+ Report r=Chassis_Report();
+ assert(r.fault==4u+(unsigned)missing);off(r);
+ stop();off(advance(100));
+ assert(!Chassis_Command((Twist){.5f,0,0}));
+ assert(!Chassis_M1Test(250,0));
+ off(advance(300));
+ char code[16];snprintf(code,sizeof code,",fault=%u,",r.fault);
+ assert(strstr(telemetry,code));
+ printf("PASS M%d missing feedback latched, zero cannot restart\n",missing+1);
+ return 0;
 }
 static void test_side_launch(void){
  const char *frames[]={"V,0,0.25,0\n","V,0,-0.25,0\n","V,0,0.5,0\n","V,0,-0.5,0\n"};
@@ -226,6 +290,7 @@ static void test_side_taps(void){
   imu=IMU_OFF;
   stop();
   // Repeated V packets extend a hold without restarting the launch.
+  simulated[0]=20.f*d;simulated[1]=simulated[2]=-10.f*d;
   float ratio=0;
   for(int j=0;j<40;j++){
    if(j%8==0) send_frame(frame);
@@ -237,10 +302,12 @@ static void test_side_taps(void){
   }
   assert(fabsf(ratio-TRACK_SIDE_SHEAR)<1e-5f);
   stop();
+  memset(simulated,0,sizeof simulated);
   // Compare two runs with identical feedback on the leading wheel.
   // Once the other side falls behind, only the leader should lose drive.
   for(int leader=1;leader<=2;leader++){
    float normal[2][10];
+   float progress=0.f,prev=0.f;
    for(int scenario=0;scenario<3;scenario++){
     send_frame(frame);
     for(int j=0;j<10;j++){
@@ -250,12 +317,21 @@ static void test_side_taps(void){
       simulated[i]=j==0?0.f:-d*(scenario==0 || (scenario==1 && i==leader)?28.f:13.f);
      Report r=advance(10);
      assert(fabsf(r.target[1]-r.target[2])<.0001f);
-     if(scenario==0) normal[0][j]=fabsf(r.duty[leader]);
+     if(scenario==0){
+      if(j) progress+=(.01f/.045f)*(fminf(1.2f,28.f/prev)-progress);
+      prev=fabsf(r.target[leader]);
+      // Both followers also lead M1. Recover the unscaled duty so the
+      // larger of the two corrections can be checked without stacking.
+      float sync=j<4?0.f:fminf(.18f,.55f*fmaxf(0.f,progress-.08f));
+      normal[0][j]=fabsf(r.duty[leader])/(1.f-sync);
+      normal[1][j]=sync;
+     }
      if(scenario==1){
+      float sync=normal[1][j];
       normal[1][j]=fabsf(r.duty[3-leader]);
       // 15 RPM gap = 0.9 degrees per tick. Ignore the first degree.
       float gap=fmaxf(0.f,.9f*j-1.f);
-      float scale=1.f-fminf(.20f,.04f*gap);
+      float scale=1.f-fmaxf(sync,fminf(.20f,.04f*gap));
       assert(fabsf(fabsf(r.duty[leader])-normal[0][j]*scale)<1e-6f);
      }
      if(scenario==2) assert(fabsf(fabsf(r.duty[3-leader])-normal[1][j])<1e-6f);
@@ -559,6 +635,44 @@ static int sweep(void){
  }
  return 0;
 }
+static void test_coast(void){
+ imu=IMU_OK;gyro=0;
+ for(int d=-1;d<=1;d+=2){
+  const char *fast=d>0?"V,0,0,2\n":"V,0,0,-2\n";
+  const char *slow=d>0?"V,0,0,1.5\n":"V,0,0,-1.5\n";
+  for(int i=0;i<3;i++) simulated[i]=82.f*d;
+  send_frame(fast);
+  Report r=advance(60);
+  for(int i=0;i<3;i++) assert(r.duty[i]*d>0);
+  send_frame(slow);r=advance(10);
+  for(int i=0;i<3;i++) assert(r.target[i]*d>60 && !r.ccr[i]);
+  simulated[0]=65.f*d;r=advance(10);
+  assert(r.duty[0]*d>0 && !r.ccr[1] && !r.ccr[2]);
+  stop();off(advance(60));
+  assert(Chassis_Report().rolling==7);
+  simulated[0]=simulated[2]=0;
+  off(advance(40));assert(Chassis_Report().rolling==7);
+  off(advance(10));assert(Chassis_Report().rolling==2);
+  simulated[1]=0;off(advance(50));assert(!Chassis_Report().rolling);
+  simulated[1]=-9*d;off(advance(10));assert(Chassis_Report().rolling==2);
+  simulated[1]=0;
+  // A short stop retains the measured lateral drift; no drive until a
+  // new command, and the correction must point back toward the line.
+  stop();off(advance(600));
+  send_frame("V,0.5,0,0\n");advance(60);
+  stop();
+  simulated[0]=40.f*d;
+  off(advance(120));
+  simulated[0]=0;
+  send_frame("V,0.5,0,0\n");
+  assert(targets(advance(10)).y*d<-.005f);
+  stop();off(advance(600));
+  send_frame("V,0.5,0,0\n");
+  assert(fabsf(targets(advance(10)).y)<.0001f);
+  stop();off(advance(IMU_QUIET_MS));
+ }
+ puts("PASS encoder deceleration, zero PWM, independent settling and drift correction");
+}
 static void test_stop_feedback(void){
  imu=IMU_OK;
  assert(Chassis_StillForIMU());
@@ -591,11 +705,88 @@ static void test_stop_feedback(void){
  assert(strstr(telemetry,",ir=3,bs=0/0/0\n"));
  puts("PASS stationary qualification, IMU damping monitor and zero output");
 }
+// Same controller and ramp, with and without forward launch handling.
+// These first-order plants are regression fixtures, not measured motors.
+static void forward_launch(void){
+ const float drive[]={3200,3200,2600,1300,1000};
+ const float tau[]={.04f,.04f,.08f,.12f,.10f};
+ const float friction[]={.014f,.014f,.015f,.10f,.15f};
+ for(int i=1;i<=2;i++) for(int j=0;j<5;j++){
+  float peak[2]={0},error[2]={0},start[2]={0};
+  float sign=i==1?-1.f:1.f;
+  for(int mode=0;mode<2;mode++){
+   float v=0,prev=0;
+   assert(!PID_Step(i,0,0,0,1,.01f));
+   for(int n=0;n<200;n++){
+    float target=fminf(148.f,59.f+4.45f*n);
+    float u=sign*PID_Step(i,sign*target,sign*v,1,mode?FORWARD_RUN:1,.01f);
+    assert(u>=0 && u<=1);
+    v+=(drive[j]*fmaxf(0,(j?prev:u)-friction[j])-v)*.01f/tau[j];
+    prev=u;
+    peak[mode]=fmaxf(peak[mode],v);
+    if(n<20) start[mode]+=v;
+    if(n>=20 && n<80) error[mode]+=fabsf(v-148.f)/60.f;
+   }
+   assert(fabsf(v-148.f)<1.f);
+   assert(!PID_Step(i,0,sign*v,0,FORWARD_RUN,.01f));
+  }
+  if(j<3){
+   assert(peak[1]<175 && peak[1]<peak[0]);
+   assert(error[1]<6 && error[1]<error[0]);
+  }else{
+   assert(start[1]>.85f*start[0] && peak[1]<peak[0]+2.f);
+  }
+  printf("M%d model %d peak %.1f -> %.1f RPM, MAE %.1f -> %.1f\n",
+         i+1,j,peak[0],peak[1],error[0],error[1]);
+  // One zero command while coasting at the setpoint, then resume W.
+  float v=148.f,prev=0.f,lo=v,hi=v,mae=0.f;
+  assert(!PID_Step(i,0,sign*v,0,FORWARD_RUN,.01f));
+  for(int n=0;n<80;n++){
+   float u=sign*PID_Step(i,sign*148.f,sign*v,1,FORWARD_RUN,.01f);
+   assert(u>=0.f && u<=1.f);
+   v+=(drive[j]*fmaxf(0.f,(j?prev:u)-friction[j])-v)*.01f/tau[j];
+   prev=u;
+   lo=fminf(lo,v);
+   hi=fmaxf(hi,v);
+   mae+=fabsf(v-148.f)/80.f;
+  }
+  printf("M%d rolling restart %d range %.1f..%.1f MAE %.1f\n",i+1,j,lo,hi,mae);
+  assert(hi<170.f);
+  if(j<3) assert(lo>105.f && mae<6.f);
+  if(j==3) assert(lo>65.f && mae<22.f);
+  if(j==4) assert(lo>43.f && mae<38.f);
+  assert(!PID_Step(i,0,sign*v,0,FORWARD_RUN,.01f));
+ }
+}
+
 int main(int argc,char **argv){
+ if(argc==1) forward_launch();
  Chassis_Init(); Serial_Init();
  off(advance(2400));
  assert(Chassis_StillForIMU());
- if(argc==2 && !strcmp(argv[1],"brake")){test_stop_feedback();return 0;}
+ if(argc==2 && !strcmp(argv[1],"m1spike")){
+  imu=IMU_OK; gyro=0;
+  send_frame("V,-0.6,0,0\n");
+  simulated[1]=-49.7f;simulated[2]=69.f;
+  simulated[0]=3872.5f;
+  Report spike=advance(10);
+  off(spike);
+  assert(spike.m1_rejected==1 && spike.rpm[0]==3872.5f);
+  assert(fabsf(spike.actual.y)<.06f && fabsf(spike.actual.x)<.21f);
+  simulated[0]=-19.3f;
+  assert(advance(10).m1_rejected==1 && !Chassis_Expired());
+  simulated[0]=-3227.6f;
+  off(advance(30));
+  assert(Chassis_Expired() && Chassis_Report().m1_rejected==4);
+  assert(!Chassis_Command((Twist){.5f,0,0}));
+  simulated[0]=simulated[1]=simulated[2]=0;
+  stop();off(advance(100));
+  assert(!Chassis_Expired() && strstr(telemetry,",m1rej=4,"));
+  assert(Chassis_Command((Twist){.5f,0,0}));
+  puts("PASS M1 spikes, zero output and odometry isolation");return 0;
+ }
+ if(argc==2 && !strncmp(argv[1],"missing",7) && argv[1][7]>='1' && argv[1][7]<='3') return test_missing(argv[1][7]-'1');
+ if(argc==2 && !strcmp(argv[1],"brake")){test_coast();test_stop_feedback();return 0;}
  if(argc==2 && !strcmp(argv[1],"replay")) return replay_tracking();
  if(argc==2 && !strcmp(argv[1],"sweep")) return sweep();
  if(argc>1 && (!strcmp(argv[1],"m2stall") || !strcmp(argv[1],"m2positive") ||
@@ -626,6 +817,7 @@ int main(int argc,char **argv){
   off(advance(10));stop();
   printf("PASS %s timeout and stale restart rejected\n",argv[1]);return 0;
  }
+ test_response();
  test_side_launch();
  test_side_taps();
  test_tracking();
@@ -642,6 +834,8 @@ int main(int argc,char **argv){
  assert(strstr(telemetry,"V=1.200/-0.800/5.000") && strstr(telemetry,"fw=full1"));
  assert(strstr(telemetry,",ground=2,oledbusy=3,m1raw="));
  assert(strstr(telemetry,",side=2,m2rev=12,"));
+ assert(strstr(telemetry,",fwdr=4,"));
+ assert(strstr(telemetry,",br=1,roll=0,"));
  assert(strstr(telemetry,",track=5,"));
  assert(strstr(telemetry,",wd=200/0,hold=0,") && strstr(telemetry,",fault=0,"));
  assert(strstr(telemetry,",lift=0,") && strstr(telemetry,",gcal=3,"));

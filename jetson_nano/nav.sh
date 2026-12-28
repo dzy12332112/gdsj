@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
-# Foreground navigation session for the same X11/SSH setup as map.sh.
+# Keep ROS independent of the SSH/X11 viewer.
 set -eo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 mode=nav
 from_map=0
+session=logs/navigation.session
+# Check PID reuse and workspace ownership before attaching or stopping.
+our_launch() {
+  [[ -s $session ]] &&
+    read -r launch token running_mode <"$session" &&
+    [[ $launch =~ ^[1-9][0-9]*$ && $token =~ ^[0-9]+$ && $running_mode =~ ^(nav|amcl)$ ]] &&
+    grep -Fzxq "OMNI_NAV_SESSION=$PWD/$running_mode/$token" "/proc/$launch/environ" 2>/dev/null
+}
 case "${1:-}" in
   --amcl) mode=amcl ;;
   --from-map) from_map=1 ;;
   --check) exec bash run.sh nav-check ;;
   --cancel) exec bash run.sh cancel ;;
+  --stop)
+    our_launch || { echo '未找到本目录的导航后台。' >&2; exit 1; }
+    target="$launch:$token"
+    if [[ $running_mode == nav ]]; then bash run.sh cancel || true; fi
+    if our_launch && [[ "$launch:$token" == "$target" ]]; then kill -TERM "$launch"; fi
+    exit 0 ;;
   --maps) exec bash run.sh maps ;;
   '') ;;
-  *) echo 'Usage: ~/nav.sh [--amcl | --from-map | --maps | --check | --cancel]' >&2; exit 2 ;;
+  *) echo 'Usage: ~/nav.sh [--amcl | --from-map | --maps | --check | --cancel | --stop]' >&2; exit 2 ;;
 esac
 source "${OMNI_WS:-$PWD}/devel/setup.bash"
 py=python
@@ -25,54 +39,82 @@ fi
 mkdir -p logs
 exec 9>logs/map.start.lock
 flock -n 9 || { echo '建图或导航会话正在运行。'; exit 1; }
-nodes=$(timeout 5 rosnode list 2>/dev/null || true)
-if grep -Eq '^/(move_base|amcl|navigation|map_server)$' <<<"$nodes"; then
-  echo '已有定位、导航或地图服务。请先在原终端退出该会话。' >&2
-  exit 1
-fi
-if grep -qx /slam_gmapping <<<"$nodes"; then
-  handoff=--auto
-  if ((from_map)); then handoff=--from-map; fi
-  "$py" -Bu src/omni_navigation/scripts/nav_handoff.py "$handoff"
+if our_launch; then
+  if [[ $mode != "$running_mode" ]]; then
+    echo "后台正在运行 $running_mode，切换模式前请执行 ~/nav.sh --stop。" >&2
+    exit 1
+  fi
+  echo "重新连接 $mode 后台。"
+else
   nodes=$(timeout 5 rosnode list 2>/dev/null || true)
-elif ((from_map)); then
-  echo '没有正在运行的建图会话。使用已保存的地图请直接运行 ~/nav.sh。' >&2
-  exit 1
-fi
-busy=$(grep -E '^/(move_base|amcl|navigation|map_server|chassis|lslidar_driver_node|slam_gmapping|omni_keyboard)$' <<<"$nodes" || true)
-if [[ -n $busy ]]; then
-  echo "以下节点仍在运行，请先在原终端结束对应会话。" >&2
-  echo "$busy" >&2
-  exit 1
+  if grep -Eq '^/(move_base|amcl|navigation|map_server)$' <<<"$nodes"; then
+    echo '已有定位、导航或地图服务。请先在原终端退出该会话。' >&2
+    exit 1
+  fi
+  if grep -qx /slam_gmapping <<<"$nodes"; then
+    handoff=--auto
+    if ((from_map)); then handoff=--from-map; fi
+    "$py" -Bu src/omni_navigation/scripts/nav_handoff.py "$handoff"
+    nodes=$(timeout 5 rosnode list 2>/dev/null || true)
+  elif ((from_map)); then
+    echo '没有正在运行的建图会话。使用已保存的地图请直接运行 ~/nav.sh。' >&2
+    exit 1
+  fi
+  busy=$(grep -E '^/(move_base|amcl|navigation|map_server|chassis|lslidar_driver_node|slam_gmapping|omni_keyboard)$' <<<"$nodes" || true)
+  if [[ -n $busy ]]; then
+    echo "以下节点仍在运行，请先在原终端结束对应会话。" >&2
+    echo "$busy" >&2
+    exit 1
+  fi
+  token="$$${RANDOM}${RANDOM}${RANDOM}"
+  export OMNI_NAV_SESSION="$PWD/$mode/$token"
+  export OMNI_NAV_VIEWER="$PWD/logs/navigation.viewer"
+  nohup setsid bash run.sh "$mode" 9>&- </dev/null >logs/navigation.log 2>&1 &
+  launch=$!
+  echo "$launch $token $mode" >"$session"
+  echo "正在启动 $mode，日志在 $PWD/logs/navigation.log"
 fi
 
-launch= view= status=
+view= status=
 cleanup() {
-  trap - EXIT INT TERM HUP
-  for pid in "$launch" "$view" "$status"; do
-    if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
+  trap - EXIT
+  trap '' INT TERM HUP
+  : >logs/navigation.viewer
+  if [[ $mode == nav ]] && our_launch; then
+    bash run.sh cancel </dev/null >>logs/nav-detach.log 2>&1 || true
+  fi
+  for pid in "$view" "$status"; do
+    if [[ -n $pid ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
   done
-  wait || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-bash run.sh "$mode" 9>&- >logs/navigation.log 2>&1 &
-launch=$!
-echo "正在启动 $mode，日志在 $PWD/logs/navigation.log"
 end=$((SECONDS + 10#$wait_s + 60))
 until timeout 3 rosnode list 2>/dev/null | grep -x /navigation >/dev/null; do
   if ! kill -0 "$launch" 2>/dev/null || ((SECONDS >= end)); then
     tail -n 15 logs/navigation.log
     exit 1
   fi
-  sleep 1
+  sleep 0.2
 done
 head -n 2 logs/navigation.log
 LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1 rviz -d "$PWD/src/omni_navigation/rviz/navigation.rviz" 9>&- >logs/nav-rviz.log 2>&1 &
 view=$!
+for pid in "$$" "$view"; do
+  awk '{print $1, $22}' "/proc/$pid/stat"
+done >logs/navigation.viewer
 echo '用 2D Pose Estimate 标出车的位置和朝向，等待 READY，核对雷达和墙面。'
 if [[ $mode == nav ]]; then echo '2D Nav Goal 发送目标。另一终端用 ~/nav.sh --cancel 取消。'; fi
 rostopic echo /navigation/status/data 9>&- &
 status=$!
-wait -n || true
-echo '正在结束会话，详细信息见 logs/navigation.log 和 logs/nav-rviz.log。'
+echo '关闭窗口或 Ctrl+C 会请求停车，后台保留。重新运行同一命令连接，彻底退出用 ~/nav.sh --stop。'
+while kill -0 "$launch" 2>/dev/null && kill -0 "$view" 2>/dev/null; do
+  if ! kill -0 "$status" 2>/dev/null; then
+    rostopic echo /navigation/status/data 9>&- &
+    status=$!
+  fi
+  sleep 0.2
+done

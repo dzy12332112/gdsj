@@ -195,6 +195,7 @@ class Feedback(object):
         self.pose = None
         self.imu_ok = False
         self.board_tracking = False
+        self.repeat_ok = False
         self.sent = (0.,0.,0.)
         self.errors = (0.,0.)
         self.log_until = 0.
@@ -240,6 +241,8 @@ class Feedback(object):
         self.connection = (now, syncing, generation)
         self.imu_ok = f.get('imu') == '2'
         self.board_tracking = f.get('track') if f.get('track') in ('3','4','5') else False
+        self.repeat_ok = (self.board_tracking == '5' and f.get('fault') == '0'
+                          and f.get('wd') == '200/0' and not syncing)
         self.log_drive(stamp, msg.data.strip())
         fault = f.get('fault')
         if fault is None:
@@ -271,6 +274,27 @@ class Feedback(object):
             self.saved = 'Could not save telemetry log'
 
 
+class RepeatGuard(object):
+    """Bridge one missing repeat on a live terminal. Never renew from a replay."""
+    def __init__(self):
+        self.key, self.count, self.last = '', 0, 0.
+        self.replayed = False
+
+    def read(self, ch, timeout, now):
+        age = now - self.last
+        if timeout and not self.replayed and self.count >= 3 and .09 <= age < .125:
+            self.replayed = True
+            return self.key, self.last+.180
+        self.replayed = False
+        if ch in ('w', 's', 'a', 'd'):
+            same = ch == self.key and 0 <= age < .18
+            self.count = min(3, self.count+1) if same else 1
+            self.key, self.last = ch, now
+        else:
+            self.key, self.count = '', 0
+        return ch, None
+
+
 def run(win):
     win.timeout(100)
     if mapping:
@@ -284,21 +308,31 @@ def run(win):
     last_draw = None
     last_key = None
     armed = 0
+    repeat = RepeatGuard()
+    deadline = None
+    bridges = timeout_stops = 0
 
     # 按键对应前进、左移、逆时针三个方向的系数，斜向两轴各取约 0.707。
     keys = dict(w=(1,0,0),s=(-1,0,0),a=(0,1,0),d=(0,-1,0),
                 q=(0,0,-1),e=(0,0,1),z=(.707,.707,0),c=(.707,-.707,0))
     while not rospy.is_shutdown():
+        if deadline is not None:
+            win.timeout(max(0, int((deadline-clock())*1000)))
         k=win.getch()
+        key_time = clock()
+        if deadline is not None:
+            win.timeout(100)
+            deadline = None
         # SSH may deliver SIGHUP only to the shell. On a closed PTY getch()
         # then keeps returning ERR immediately instead of waiting for input.
-        if mapping and not os.isatty(0):
+        tty = os.isatty(0)
+        if mapping and not tty:
             break
         ch=chr(k).lower() if 0<=k<128 else ''
         direction = ch in keys
         ch = latest_key(win, ch, keys, link)
         stamp = link.confirmed if link else None
-        feedback.input_state = dict(t=time.time(), timeout=k < 0,
+        input_state = dict(t=time.time(), timeout=k < 0,
             dropped=direction and not ch,
             x11_ms=None if stamp is None else round(1000*(clock()-stamp), 1))
         if ch in ('x', '\x03'): break
@@ -331,7 +365,17 @@ def run(win):
             assist.reset()
             if ch in keys:
                 ch = ''
-                feedback.input_state['dropped'] = True
+                input_state['dropped'] = True
+        if (tty and not link and armed == generation and feedback.repeat_ok
+                and 0 <= clock()-received < .12):
+            ch, deadline = repeat.read(ch, k < 0, key_time)
+        else:
+            repeat = RepeatGuard()
+        # Counters retain short events even between two diagnostic frames.
+        bridged = deadline is not None
+        bridges += int(bridged)
+        timeout_stops += int(k < 0 and not ch and last_key in keys)
+        input_state.update(bridged=bridged, bridges=bridges, timeout_stops=timeout_stops)
         if ch in ('+','=','-'):
             linear_steps=max(0, linear_steps + (1 if ch!='-' else -1))
         if ch in ('[',']'):
@@ -350,6 +394,7 @@ def run(win):
         m.linear.x,m.linear.y,m.angular.z = sent
         feedback.sent, feedback.errors = sent, assist.errors
         feedback.key = ch if ch in keys else '-'
+        feedback.input_state = input_state
         pub.publish(m)
         # Keep terminal output small on the same SSH transport as RViz.
         now = clock()

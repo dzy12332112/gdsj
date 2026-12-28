@@ -188,6 +188,40 @@ class Reconnect(unittest.TestCase):
         self.assertNotEqual(node.get('required'),'true')
         self.assertGreaterEqual(float(node.get('respawn_delay')),1.)
 
+    def test_mapping_repeat_has_one_bounded_extension(self):
+        self.check_repeat('1')
+
+    def test_normal_tty_repeat_has_one_bounded_extension(self):
+        self.check_repeat('0')
+
+    def check_repeat(self, mapping):
+        modules = mock_ros()
+        subs, commands, waits = {}, [], []
+        modules['signal'] = NS(SIGHUP=1,SIGINT=2,SIG_IGN=1,signal=lambda *a: None)
+        # Tap, held W with one late repeat, space, release and late polling.
+        seq = iter([('w',30),('',100),('w',30),('w',40),('w',40),('',100),
+                    ('w',50),('',100),(' ',10),('w',30),('w',30),('w',30),('',100),
+                    ('',80),('w',30),('w',30),('w',30),('',135),('x',10)])
+        def getch():
+            key,ms = next(seq)
+            self.now += ms/1000.
+            subs['/chassis/diag'](NS(data='D,track=5,fault=0,imu=2,wd=200/0'))
+            return ord(key) if key else -1
+        def wrapper(run):
+            run.__globals__['clock'] = lambda: self.now
+            run.__globals__['feedback'].connection = (self.now,False,0)
+            run(NS(getch=getch,addstr=lambda *a: None,getmaxyx=lambda: (16,80),
+                   timeout=waits.append))
+        modules['curses'] = NS(wrapper=wrapper,flushinp=lambda: None)
+        modules['rospy'] = NS(init_node=lambda *a,**kw: None,is_shutdown=lambda: False,
+            signal_shutdown=lambda s: None, Subscriber=lambda t,k,fn,**kw: subs.update({t:fn}),
+            Publisher=lambda *a,**kw: NS(publish=lambda m: commands.append(m.linear.x)))
+        with patch.dict(sys.modules,modules),patch('time.sleep'),patch('os.isatty',return_value=True), \
+                patch.dict('os.environ',OMNI_MAPPING_KEYS=mapping,OMNI_MAPPING_X11='0',OMNI_MAPPING_RVIZ_PID='0'):
+            runpy.run_path(str(ROOT/'src/omni_keyboard/scripts/keys.py'))
+        self.assertEqual(commands,[.5,0]+[.5]*6+[0]+[.5]*4+[0]+[.5]*3+[0,0])
+        self.assertEqual(len([w for w in waits if 79<=w<=80]),3)
+
     def test_keyboard_needs_space_after_connection_is_back(self):
         modules = mock_ros()
         events, commands, subs = [], [], {}
