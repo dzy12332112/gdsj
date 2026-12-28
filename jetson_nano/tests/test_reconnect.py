@@ -90,6 +90,20 @@ class Reconnect(unittest.TestCase):
         self.assertIsNone(b.last_motion)
         self.assertEqual(self.port.writes[-1],self.mod.ZERO)
 
+    def test_sync_reports_blocker_without_clearing_fault(self):
+        self.b.feedback(diag(50))
+        self.assertIn('sync_reason=waiting for odom', self.messages[-1])
+        self.sample(diag(100))
+        self.assertIn('sync_reason=waiting for zero ack', self.messages[-1])
+        for up in range(150, 850, 50):
+            self.sample(diag(up,11).replace(b'fault=0',b'fault=6'))
+        self.assertIn('sync_reason=fault=6', self.messages[-1])
+        self.assertIn('fault=6', self.logs[-1][1])
+        self.sample(diag(850,11).replace(b'M2=0/0',b'M2=0/15'))
+        self.assertIn('sync_reason=waiting for standstill', self.messages[-1])
+        self.assertEqual(self.port.writes, [self.mod.ZERO])
+        self.assertTrue(self.b.syncing)
+
     def test_no_zero_echo_retries(self):
         self.ready()
         self.b.command(self.move)

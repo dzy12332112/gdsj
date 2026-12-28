@@ -13,12 +13,12 @@ case "${1:-}" in
     if [[ -s ${OMNI_MAPPING_SNAPSHOT:-} ]]; then
       # gmapping usually publishes a latched /map immediately. If ROS has
       # already gone away, use only the last grid from this keyboard session.
-      if ! timeout 5 bash run.sh save >logs/map-save.log 2>&1 || [[ ! -s $MAP || ! -s ${MAP%.yaml}.pgm ]]; then
+      if ! timeout -k 2 5 bash run.sh save >logs/map-save.log 2>&1 || [[ ! -s $MAP || ! -s ${MAP%.yaml}.pgm ]]; then
         echo '实时存图失败，正在保存本次遥控收到的最后一帧地图…' >&2
         "$py" -B src/omni_navigation/scripts/mapping_snapshot.py "$OMNI_MAPPING_SNAPSHOT" "$MAP"
       fi
     else
-      timeout 15 bash run.sh save
+      timeout -k 2 15 bash run.sh save
     fi
     [[ -s $MAP && -s ${MAP%.yaml}.pgm ]] || { echo "存图不完整 $MAP" >&2; exit 1; }
     echo "Saved $MAP"
@@ -68,14 +68,21 @@ if grep -Eq '^/(move_base|amcl|map_server|chassis|lslidar_driver_node|slam_gmapp
 fi
 echo '正在启动底盘、雷达和新的 gmapping …'
 unset OMNI_MAPPING_RVIZ_PID OMNI_MAPPING_RVIZ_START
-nohup setsid bash run.sh mapping 9>&- </dev/null >logs/mapping.log 2>&1 &
+unset OMNI_MAPPING_LAUNCH_PID OMNI_MAPPING_LAUNCH_START
+OMNI_MAPPING_RUN=$(cat /proc/sys/kernel/random/uuid)
+export OMNI_MAPPING_RUN
+cleanup() {
+  trap '' INT TERM HUP
+  echo '正在关闭本次建图会话，请稍候…'
+  "$py" -B src/omni_navigation/scripts/mapping_replace.py --close-session
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+OMNI_RUN_ID=$OMNI_MAPPING_RUN nohup setsid bash run.sh mapping 9>&- </dev/null >logs/mapping.log 2>&1 &
 launch=$!
 export OMNI_MAPPING_LAUNCH_PID="$launch"
 OMNI_MAPPING_LAUNCH_START=$(awk '{print $22}' "/proc/$launch/stat")
 export OMNI_MAPPING_LAUNCH_START
-# Own both children until the keyboard takes over. A failed startup must not
-# strand the drivers, including when no graphical window was requested.
-trap '"$py" -B src/omni_navigation/scripts/mapping_replace.py --close-session' EXIT
 for ((i=0;i<45;i++)); do
   kill -0 "$launch" 2>/dev/null || { tail -n 12 logs/mapping.log; exit 1; }
   if timeout 3 rosnode list 2>/dev/null | grep -x /slam_gmapping >/dev/null; then break; fi
@@ -87,7 +94,7 @@ done
 if ((with_view)); then
   echo '正在通过 X11 打开 RViz …'
   export LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1
-  nohup setsid bash run.sh rviz 9>&- </dev/null >logs/rviz.log 2>&1 &
+  OMNI_RUN_ID=$OMNI_MAPPING_RUN nohup setsid bash run.sh rviz 9>&- </dev/null >logs/rviz.log 2>&1 &
   view=$!
   export OMNI_MAPPING_RVIZ_PID="$view"
   OMNI_MAPPING_RVIZ_START=$(awk '{print $22}' "/proc/$view/stat")

@@ -189,9 +189,18 @@ class Grid(object):
         return hits / total if total >= 24 else 0.
 
 
+def fault_description(code):
+    if code in ('4', '5', '6'):
+        return 'fault=%s M%d insufficient wheel response, check drive and encoder' % (
+            code, int(code) - 3)
+    return 'fault=%s' % code
+
+
 def diagnostic(line):
     f = dict(v.strip().split('=', 1) for v in line.split(',') if '=' in v)
-    for key, expected in (('fault', '0'), ('track', '5'), ('hold', '0'),
+    if f.get('fault') != '0':
+        raise ValueError(fault_description(f.get('fault')))
+    for key, expected in (('track', '5'), ('hold', '0'),
                           ('wd', '200/0'), ('imu', '2')):
         if f.get(key) != expected:
             raise ValueError('%s=%s' % (key, f.get(key)))
@@ -350,6 +359,13 @@ class Monitor(object):
             self.reset()
             self.idle_since = None
             self.fault = 'chassis reconnecting'
+            for field in line.split(','):
+                if field.startswith('fault=') and field != 'fault=0':
+                    self.fault = fault_description(field.split('=', 1)[1])
+                    break
+                if field.startswith('sync_reason='):
+                    self.fault += ' (' + field.split('=', 1)[1] + ')'
+                    break
             return
         try:
             up, idle = diagnostic(line)

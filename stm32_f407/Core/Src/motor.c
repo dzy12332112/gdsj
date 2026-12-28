@@ -4,9 +4,9 @@
 #include <math.h>
 
 extern TIM_HandleTypeDef htim1;
-static const uint32_t channel[]={TIM_CHANNEL_1,TIM_CHANNEL_2,TIM_CHANNEL_4};
-static const uint16_t dir_pin[]={GPIO_PIN_14,GPIO_PIN_15,GPIO_PIN_9};
-static const uint32_t polarity[]={TIM_CCER_CC1P,TIM_CCER_CC2P,TIM_CCER_CC4P};
+static const uint32_t channel[]={TIM_CHANNEL_1,TIM_CHANNEL_2,TIM_CHANNEL_3};
+static const uint16_t dir_pin[]={GPIO_PIN_14,GPIO_PIN_15,GPIO_PIN_8};
+static const uint32_t polarity[]={TIM_CCER_CC1P,TIM_CCER_CC2P,TIM_CCER_CC3P};
 static int last[3];
 
 void Motor_Init(void){

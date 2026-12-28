@@ -104,19 +104,27 @@ def main():
         )
         # Preserve the original video numbering in the review page.
         order = {key: i for i, key in enumerate(TARGET)}
-        for name, paths in sorted(files.items(),key=lambda item:order[item[0][:5]]):
+        for name, paths in sorted(files.items(), key=lambda item: order[item[0][:5]]):
             target = list(map(int, TARGET[name[:5]]))
             video = ROOT / "videos" / (name + ".mp4")
             digest = hashlib.sha256(video.read_bytes()).hexdigest()
             dup = seen.get(digest, "")
             seen.setdefault(digest, name)
             cap = cv2.VideoCapture(str(video))
-            assert len(paths) == int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            excluded = (REPORT / "excluded" / "labels").glob(
+                paths[0].stem.rsplit("_", 1)[0] + "_*.txt"
+            )
+            ids = [int(p.stem.split("_")[-1]) for p in [*paths, *excluded]]
+            assert sorted(ids) == list(range(int(cap.get(cv2.CAP_PROP_FRAME_COUNT))))
             cap.release()
             frames = []
             prev = []
-            for i, path in enumerate(paths):
-                assert int(path.stem.split("_")[-1]) == i
+            last = -2
+            for path in paths:
+                i = int(path.stem.split("_")[-1])
+                if i != last + 1:
+                    prev = []
+                last = i
                 row, prev = check(path, prev, target)
                 frames.append(row)
                 writer.writerow(
@@ -140,4 +148,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

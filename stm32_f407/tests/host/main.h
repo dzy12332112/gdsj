@@ -23,6 +23,7 @@ extern UART_HandleTypeDef huart2,huart3;
 #define HAL_UART_STATE_READY 0U
 #define GPIO_PIN_6 64u
 #define GPIO_PIN_7 128u
+#define GPIO_PIN_8 256u
 #define GPIO_PIN_9 512u
 #define GPIO_PIN_14 16384u
 #define GPIO_PIN_15 32768u
@@ -30,10 +31,10 @@ extern UART_HandleTypeDef huart2,huart3;
 #define GPIO_PIN_RESET 0
 #define TIM_CHANNEL_1 0
 #define TIM_CHANNEL_2 1
-#define TIM_CHANNEL_4 3
+#define TIM_CHANNEL_3 2
 #define TIM_CCER_CC1P 2U
 #define TIM_CCER_CC2P 32U
-#define TIM_CCER_CC4P 8192U
+#define TIM_CCER_CC3P 512U
 #define CLEAR_BIT(reg,mask) ((reg)&=~(mask))
 #define __HAL_TIM_GET_AUTORELOAD(h) ((h)->ARR)
 #define __HAL_TIM_GET_COMPARE(h,c) ((h)->CCR[c])

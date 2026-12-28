@@ -39,11 +39,43 @@ fi
 mkdir -p logs
 exec 9>logs/map.start.lock
 flock -n 9 || { echo '建图或导航会话正在运行。'; exit 1; }
+backend_id=
+frontend_id=$(cat /proc/sys/kernel/random/uuid)
+interrupted=0
+cleanup() {
+  local result=$?
+  trap '' INT TERM HUP
+  trap - EXIT
+  : >logs/navigation.viewer
+  if [[ $mode == nav ]] && our_launch; then
+    bash run.sh cancel </dev/null >>logs/nav-detach.log 2>&1 || true
+  fi
+  local helper=src/omni_navigation/scripts/mapping_replace.py
+  "$py" -B "$helper" --close-run "$frontend_id" 0 || result=1
+  if [[ -n $backend_id ]] && (( interrupted || result != 0 )); then
+    echo '正在关闭本次启动的导航后台，请稍候…'
+    if "$py" -B "$helper" --close-run "$backend_id" "${owned_pid:-0}"; then
+      if [[ -f $session && $(cat "$session") == "$owned_pid $owned_token $mode" ]]; then
+        rm -f -- "$session"
+      fi
+      echo '本次导航后台已结束。'
+    else
+      result=1
+    fi
+  fi
+  exit "$result"
+}
+arm_cleanup() {
+  trap cleanup EXIT
+  trap 'interrupted=1; exit 130' INT
+  trap 'exit 0' TERM HUP
+}
 if our_launch; then
   if [[ $mode != "$running_mode" ]]; then
     echo "后台正在运行 $running_mode，切换模式前请执行 ~/nav.sh --stop。" >&2
     exit 1
   fi
+  arm_cleanup
   echo "重新连接 $mode 后台。"
 else
   nodes=$(timeout 5 rosnode list 2>/dev/null || true)
@@ -69,29 +101,17 @@ else
   token="$$${RANDOM}${RANDOM}${RANDOM}"
   export OMNI_NAV_SESSION="$PWD/$mode/$token"
   export OMNI_NAV_VIEWER="$PWD/logs/navigation.viewer"
-  nohup setsid bash run.sh "$mode" 9>&- </dev/null >logs/navigation.log 2>&1 &
+  backend_id=$(cat /proc/sys/kernel/random/uuid)
+  owned_token=$token
+  owned_pid=
+  arm_cleanup
+  OMNI_RUN_ID=$backend_id nohup setsid bash run.sh "$mode" 9>&- </dev/null >logs/navigation.log 2>&1 &
   launch=$!
+  owned_pid=$launch
   echo "$launch $token $mode" >"$session"
   echo "正在启动 $mode，日志在 $PWD/logs/navigation.log"
 fi
 
-view= status=
-cleanup() {
-  trap - EXIT
-  trap '' INT TERM HUP
-  : >logs/navigation.viewer
-  if [[ $mode == nav ]] && our_launch; then
-    bash run.sh cancel </dev/null >>logs/nav-detach.log 2>&1 || true
-  fi
-  for pid in "$view" "$status"; do
-    if [[ -n $pid ]]; then
-      kill -TERM "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM HUP
 end=$((SECONDS + 10#$wait_s + 60))
 until timeout 3 rosnode list 2>/dev/null | grep -x /navigation >/dev/null; do
   if ! kill -0 "$launch" 2>/dev/null || ((SECONDS >= end)); then
@@ -100,20 +120,24 @@ until timeout 3 rosnode list 2>/dev/null | grep -x /navigation >/dev/null; do
   fi
   sleep 0.2
 done
-head -n 2 logs/navigation.log
-LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1 rviz -d "$PWD/src/omni_navigation/rviz/navigation.rviz" 9>&- >logs/nav-rviz.log 2>&1 &
+if [[ -r logs/navigation.log ]]; then head -n 2 logs/navigation.log; fi
+OMNI_RUN_ID=$frontend_id LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1 rviz -d "$PWD/src/omni_navigation/rviz/navigation.rviz" 9>&- >logs/nav-rviz.log 2>&1 &
 view=$!
 for pid in "$$" "$view"; do
   awk '{print $1, $22}' "/proc/$pid/stat"
 done >logs/navigation.viewer
 echo '用 2D Pose Estimate 标出车的位置和朝向，等待 READY，核对雷达和墙面。'
 if [[ $mode == nav ]]; then echo '2D Nav Goal 发送目标。另一终端用 ~/nav.sh --cancel 取消。'; fi
-rostopic echo /navigation/status/data 9>&- &
+OMNI_RUN_ID=$frontend_id rostopic echo /navigation/status/data 9>&- &
 status=$!
-echo '关闭窗口或 Ctrl+C 会请求停车，后台保留。重新运行同一命令连接，彻底退出用 ~/nav.sh --stop。'
+if [[ -n $backend_id ]]; then
+  echo 'Ctrl+C 停车并关闭本次启动的全部节点。仅关闭窗口则保留后台。'
+else
+  echo 'Ctrl+C 停车并断开界面。已有后台保留，彻底退出用 ~/nav.sh --stop。'
+fi
 while kill -0 "$launch" 2>/dev/null && kill -0 "$view" 2>/dev/null; do
   if ! kill -0 "$status" 2>/dev/null; then
-    rostopic echo /navigation/status/data 9>&- &
+    OMNI_RUN_ID=$frontend_id rostopic echo /navigation/status/data 9>&- &
     status=$!
   fi
   sleep 0.2

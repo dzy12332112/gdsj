@@ -110,6 +110,26 @@ class Bridge(object):
         self.syncing = self.needs_zero = True
         self.last_motion = self.probe_time = self.probe_ok = None
         self.idle_frames = 0
+        self.sync_since = None
+
+    def sync_reason(self, fields, now):
+        for key, allowed in ((b'fault', (b'0',)), (b'track', (b'5',)),
+                             (b'hold', (b'0',)), (b'imu', (b'0', b'2', b'3')),
+                             (b'wd', (b'200/0',))):
+            value = fields.get(key, b'?')
+            if value not in allowed:
+                return (key + b'=' + value).decode('ascii', 'replace')
+        if self.odom_time is None or not 0 <= now-self.odom_time < .25:
+            return 'waiting for odom'
+        try:
+            ok = int(fields[b'ok'])
+        except (KeyError, ValueError):
+            return 'invalid ok counter'
+        if self.probe_time is None or ok == self.probe_ok:
+            return 'waiting for zero ack'
+        if not stationary(fields):
+            return 'waiting for standstill'
+        return 'standstill %d/3' % self.idle_frames
 
     def write_locked(self, frame):
         # Only the reader closes the descriptor. A callback can fail while
@@ -251,7 +271,15 @@ class Bridge(object):
                     self.begin_sync()
                 if self.syncing:
                     self.sync_locked(fields, healthy, now)
-                suffix = ',bridge=sync' if self.syncing else ''
+                suffix = ''
+                if self.syncing:
+                    reason = self.sync_reason(fields, now)
+                    suffix = ',bridge=sync,sync_reason=' + reason
+                    if self.sync_since is None:
+                        self.sync_since = now
+                    if now-self.sync_since >= .5:
+                        rospy.logwarn_throttle(3., 'Chassis sync: %s | %s' %
+                                               (reason, line.decode('ascii','replace').strip()))
                 if self.odom_rejected:
                     suffix += ',odom_rejected=1'
                     self.odom_rejected = False

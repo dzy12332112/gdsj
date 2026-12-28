@@ -559,6 +559,16 @@ class NavigationTests(unittest.TestCase):
         m.feedback(diag(2000), 10.05)
         self.assertIsNone(m.seed)
 
+    def test_wheel_response_faults_still_block_navigation(self):
+        for code in (4, 5, 6):
+            fault = 'fault=%d' % code
+            with self.assertRaisesRegex(ValueError, fault + ' M%d ' % (code - 3)):
+                nav.diagnostic(diag(1234).replace('fault=0', fault))
+            m = ready()
+            m.feedback(diag(1550).replace('fault=0', fault)+',bridge=sync',10.05)
+            self.assertIn(fault + ' M%d ' % (code - 3), m.fault)
+            self.assertIsNone(m.seed)
+
     def test_diag(self):
         for old, bad in [('track=5', 'track=4'), ('wd=200/0', 'wd=200/1'), ('imu=2', 'imu=1'),
                          ('fault=0', 'fault=2'), ('M1=0/0', 'M1=0/inf')]:
@@ -600,6 +610,8 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNone(m.seed)
         self.assertIsNone(m.idle_since)
         self.assertIn('reconnecting',m.reason(10.05,10.05))
+        m.feedback(diag(1575)+',bridge=sync,sync_reason=fault=6',10.07)
+        self.assertIn('fault=6',m.reason(10.07,10.07))
         m.feedback(diag(1600),10.1)
         self.assertIn('scan/TF',m.reason(10.1,10.1))
         m.observe(scan(10.1),(0,0,0),(0,0,0),10.1)

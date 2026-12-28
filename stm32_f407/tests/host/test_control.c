@@ -576,6 +576,9 @@ static void test_loops(void){
   assert(PID_Step(i,400*sign,300*sign,1,mode,.01f)*sign>0);
   assert(PID_Step(i,NAN,0,1,mode,.01f)==0);
   assert(Motor_Set(i,1.2f*sign)==sign && Motor_ReadPermille(i)==sign*1000);
+  const unsigned dir_pin[]={GPIO_PIN_14,GPIO_PIN_15,GPIO_PIN_8};
+  assert(htim1.CCR[i]==16800 && htim1.CCR[3]==0);
+  assert(!!(pb.IDR & dir_pin[i])==(sign<0) && !(pb.IDR & GPIO_PIN_9));
   assert(Motor_Set(i,-sign)==0 && Motor_ReadPermille(i)==0);
   assert(Motor_Set(i,-sign)==-sign && Motor_ReadPermille(i)==-sign*1000);
   assert(Motor_Set(i,NAN)==0);

@@ -36,6 +36,9 @@ def check(wait):
     print('fault=%s  imu=%s  PWM=%s  ack=%s  hold=%s  side=%s  track=%s' %
           (f.get('fault'), f.get('imu'), f.get('ccr'), f.get('ack', '0'),
            f.get('hold', '0'), f.get('side', '0'), f.get('track', '0')))
+    if f.get('fault') in ('4', '5', '6'):
+        raise SystemExit('M%d insufficient wheel response. Check drive and encoder. No automatic reset.'
+                         % (int(f['fault']) - 3))
     if f.get('fault') != '0':
         raise SystemExit('Chassis fault. Check the vehicle. No automatic reset.')
     if f.get('bridge') == 'sync':

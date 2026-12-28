@@ -211,6 +211,8 @@ def annotate(frame, net, confidence=0.8, swap=False, previous=None):
 
 def process(video, prefix, output, net, confidence, swap):
     cap = cv2.VideoCapture(str(video))
+    quarantine = Path(__file__).resolve().parent / "review" / "excluded" / "labels"
+    use_filter = output.resolve() == Path(__file__).resolve().parent / "output"
     previous = []
     count = empty = objects = skipped = 0
     try:
@@ -230,7 +232,9 @@ def process(video, prefix, output, net, confidence, swap):
                     ("labels", ".txt"),
                 )
             ]
-            if all(p.is_file() for p in targets):
+            if (use_filter and (quarantine / (name + ".txt")).is_file()) or all(
+                p.is_file() for p in targets
+            ):
                 count += 1
                 skipped += 1
                 continue

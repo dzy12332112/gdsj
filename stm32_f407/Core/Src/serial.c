@@ -28,7 +28,7 @@ void Serial_Task(void){
  for(unsigned i=0;i<3;i++){
   int32_t c=Encoder_Raw(i);
   uint32_t mag=c<0 ? 0U-(uint32_t)c : (uint32_t)c;
-  int n=snprintf(line+pos,sizeof line-pos,"E%u:C=%ld CPR=%lu.%lu%s",
+  int n=snprintf(line+pos,sizeof line-pos,"M%u:C=%ld CPR=%lu.%lu%s",
                  i+1,(long)c,(unsigned long)(mag/10U),(unsigned long)(mag%10U),
                  i==2?"\r\n":" | ");
   if(n<=0 || n>=(int)sizeof line-pos) return;
@@ -249,7 +249,7 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",ack=0,track=5,side=2,m2rev=12,fwdr=4,br=1,roll=%u,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu,m1rej=%lu",
+  used=snprintf(odom+n,sizeof odom-n,",enc=421,ack=0,track=5,side=2,m2rev=12,fwdr=4,br=1,roll=%u,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu,m1rej=%lu",
                 r.rolling,
                 (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
                 (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges,(unsigned long)r.m1_rejected);

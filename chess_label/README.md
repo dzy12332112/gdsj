@@ -19,3 +19,9 @@
 
 ## 当前 25 段视频的复核
 打开 review/index.html 查看。review/before_relabel.zip 保存第一次修正前的标签、预览和复核记录。track_batch.py 按本批参考帧做双向跟踪，relabel_batch.py 依据备份中的疑点和人工核对区间更新输出，review_batch.py 重新生成报告。前两步依赖本批视频和初始标注，重新执行会覆盖对应帧的后续修改。新视频仍使用 run.bat 的通用检测，不能沿用这批视频的坐标和数量。
+
+## 新增第 26 至 32 段
+本批共 3,671 帧。review_new.py 使用已核对的首帧、光流和相邻帧匹配校正本批标签，依赖 scipy。review/before_new_review.zip 保存这 7 段的初始检测结果。重跑此脚本会覆盖对应标签，后续新视频请使用 run.bat。完整报告见 review/index.html。
+
+## 训练数据筛选
+output 只保留筛选通过的三件套。原始帧号不重新编号。移出的图片、标签和预览在 review/excluded，原因记录在 excluded.csv。run.bat 根据隔离目录中的标签名跳过对应帧。恢复时将对应的三个文件分别移回 output 同名目录，再运行 review_batch.py 更新报告。历史追踪脚本依赖完整连续帧，筛选后请勿直接重跑。

@@ -102,7 +102,61 @@ def close_rviz():
     stop(view, signal.SIGKILL, 2)
 
 
+def tagged(pid, marker):
+    path = '/proc/%d' % pid
+    try:
+        if pid <= 1 or os.stat(path).st_uid != os.getuid():
+            return False
+        with open(path + '/environ', 'rb') as f:
+            return marker in f.read().split(b'\0')
+    except (IOError, OSError):
+        return False
+
+
+def close_run(token, launcher):
+    # roslaunch creates separate process groups for nodes. An inherited
+    # per-run marker also covers orphans and a run.sh still starting up.
+    if len(token) != 36 or any(c not in '0123456789abcdef-' for c in token):
+        raise SystemExit('Invalid run token')
+    marker = ('OMNI_RUN_ID=' + token).encode('ascii')
+
+    def members():
+        return [int(n) for n in os.listdir('/proc')
+                if n.isdigit() and tagged(int(n), marker)]
+
+    def send(pid, sig):
+        if tagged(pid, marker):
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                if tagged(pid, marker):
+                    raise
+
+    if launcher:
+        # A background shell may inherit ignored SIGINT. roslaunch handles
+        # SIGTERM with its normal shutdown sequence.
+        send(launcher, signal.SIGTERM)
+        end = time.time() + 15
+        while tagged(launcher, marker) and time.time() < end:
+            time.sleep(.1)
+    for sig, seconds in ((signal.SIGTERM, 3), (signal.SIGKILL, 2)):
+        end = time.time() + seconds
+        pending = members()
+        for pid in pending:
+            send(pid, sig)
+        while pending and time.time() < end:
+            time.sleep(.1)
+            pending = [pid for pid in pending if tagged(pid, marker)]
+        if not members():
+            return
+    raise SystemExit('ROS processes still running: %s' % members())
+
+
 def close_session():
+    token = os.getenv('OMNI_MAPPING_RUN')
+    if token:
+        close_run(token, int(os.getenv('OMNI_MAPPING_LAUNCH_PID', '0')))
+        return
     try:
         close_rviz()
     finally:
@@ -159,7 +213,12 @@ def replace():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--close-session']:
+    if sys.argv[1:2] in (['--close-session'], ['--close-rviz'], ['--close-run']):
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, signal.SIG_IGN)
+    if len(sys.argv) == 4 and sys.argv[1] == '--close-run':
+        close_run(sys.argv[2], int(sys.argv[3]))
+    elif sys.argv[1:] == ['--close-session']:
         close_session()
     elif sys.argv[1:] == ['--close-rviz']:
         close_rviz()

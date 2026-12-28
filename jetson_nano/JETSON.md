@@ -120,7 +120,7 @@ rostopic pub -1 /cmd_vel geometry_msgs/Twist '{}'
 
 1. Jetson 先上电时，入口默认等底盘和雷达 30 秒，可设置 `PORT_WAIT`。超时请核对下位机供电、USB 数据线和 `ls -l /dev/serial/by-id/`。可指定 `BASE_PORT` 和 `LASER_PORT`。不自动猜测端口，也不自动清故障。
 2. 选定地图、启动会话后，在 RViz 用 **2D Pose Estimate** 从实际车心向车头拖动。保持静止，程序会请求 AMCL 用新扫描更新。终端显示的 x、y 单位为米，yaw 为弧度。核对雷达点与墙面重合、车头方向正确且出现 **READY**，再用 **2D Nav Goal** 拖出终点和朝向。仅接受 map 坐标系中落在已知空地、周围有车体余量的新目标。每次执行一个目标。换目标先取消、等停稳。
-3. 关闭 RViz、按 Ctrl+C 或 SSH 中断后，前端断开会取消目标并请求停车，ROS 后台继续运行。重新连接 SSH 后再执行同一启动命令即可重新打开界面。使用 `~/nav.sh --stop` 结束后台后才能切换模式或重新建图。导航节点、规划器、地图服务、AMCL 和雷达驱动意外退出时，roslaunch 会在约 2 秒后尝试重启相应节点。定位丢失时重新设置初始位姿。底盘掉线时等待自动重连。若整个会话已退出，检查车辆和连接后重新运行入口。日志在 `~/omni/logs/navigation.log` 和 `nav-rviz.log`。无显示器时可用 `bash run.sh nav` 或 `bash run.sh amcl` 配合远端 RViz。
+3. 按 Ctrl+C 会请求停车并关闭本次启动的界面和后台节点，连续按也会等待清理完成。若本次仅重新连接，原后台保留。关闭 RViz 或 SSH 中断后，前端断开会取消目标并请求停车，ROS 后台继续运行。重新连接 SSH 后再执行同一启动命令即可重新打开界面。使用 `~/nav.sh --stop` 结束后台后才能切换模式或重新建图。导航节点、规划器、地图服务、AMCL 和雷达驱动意外退出时，roslaunch 会在约 2 秒后尝试重启相应节点。定位丢失时重新设置初始位姿。底盘掉线时等待自动重连。若整个会话已退出，检查车辆和连接后重新运行入口。日志在 `~/omni/logs/navigation.log` 和 `nav-rviz.log`。无显示器时可用 `bash run.sh nav` 或 `bash run.sh amcl` 配合远端 RViz。
 
 导航使用 `/move_base_simple/goal` 接收 RViz 目标，通过 action 跟踪当前目标。DWA 的 `/navigation/planner_cmd` 经检查后才转发到 `/navigation/cmd_vel`。请勿向内部速度话题或 move_base action 直接发指令。普通 `/cmd_vel` 在导航期间只会触发取消。定位监控要求 `track=5,hold=0,wd=200/0,imu=2,fault=0`、新鲜里程计和 TF、初始化后至少两次 AMCL 估计，以及连续三帧雷达与地图匹配。默认标准差阈值为横纵各 0.25 m、航向 0.30 rad，匹配率阈值 40%。匹配率是扫描端点靠近地图障碍的比例，重复走廊可能误匹配，不能代替现场核对。
 
@@ -162,7 +162,7 @@ RViz 默认叠加 `Global inflation` 和 `Local inflation`，可分别取消勾�
 
 启动时会尝试连接当前 SSH 会话的 X11，最多三次。若仍无响应，确认 MobaXterm 的 X server 与 SSH X11 转发已开启，换到新连接再运行 `~/map.sh`。显示检查失败不会重启旧建图。只需终端遥控时可运行 `~/map.sh --no-rviz`，同样会另存旧图并开始新图，Ctrl+C 仍自动存图。
 
-遥控在内存中保留本次收到的最后一帧完整地图。退出时优先用 `map_saver` 保存实时地图，若节点提前退出或超时，会提示并保存缓存帧。缓存只包含已收到的数据。两种方式都失败时仍会关闭本次 RViz，保留尚在运行的建图节点以便补存。若有缓存，终端会列出保留的文件路径。可在 `~/omni` 下加载 `source devel/setup.bash`，再运行 `python -B src/omni_navigation/scripts/mapping_snapshot.py 缓存路径 src/omni_navigation/maps/room_recovered_$(date +%Y%m%d_%H%M%S).yaml` 恢复，Noetic 使用 python3。
+遥控在内存中保留本次收到的最后一帧完整地图。退出时优先用 `map_saver` 保存实时地图，若节点提前退出或超时，会提示并保存缓存帧。缓存只包含已收到的数据。两种方式都失败时仍会关闭本次启动的窗口和后台节点。若有缓存，终端会列出保留的文件路径。可在 `~/omni` 下加载 `source devel/setup.bash`，再运行 `python -B src/omni_navigation/scripts/mapping_snapshot.py 缓存路径 src/omni_navigation/maps/room_recovered_$(date +%Y%m%d_%H%M%S).yaml` 恢复，Noetic 使用 python3。
 
 - `~/map.sh --check` 仅读取地图、雷达、里程计及底盘状态。
 - `~/map.sh --save` 单独另存地图到 `~/omni/src/omni_navigation/maps/`，不需要开启图形显示。

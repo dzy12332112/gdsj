@@ -13,7 +13,7 @@ body{background:#f4f6fa;color:#182941;font:15px/1.6 "Microsoft YaHei",sans-serif
 <small>点击表格切换视频。左右键浏览筛选结果，输入从 0 开始的帧号可直接跳转。显示时裁去上下灰边，点图查看完整文件。</small>
 </section>
 <h2>逐段统计</h2>
-<p>基准取自主体棋群。第 11、15、24 段边缘有额外棋子入镜。少框还可能源于目标出画。本批第 3、5、23 段已重新分框。第 6 段近大远小，且第 92 帧镜头突变。第 18 段有棋子部分出画。表中保留原筛查规则的提示。<a href="comparison.jpg">查看修正前后对比</a></p>
+<p>已复核并恢复 1,291 帧，帧号与原视频一致。边缘额外棋子按可见轮廓标注，反光与额外入镜仍会触发原筛查规则。<a href="recovery/status.csv">恢复明细</a>。第 6 段因透视造成近大远小，已核对并保留。<a href="excluded/excluded.csv">查看移出清单</a></p>
 <table><thead><tr><th>序号</th><th>视频</th><th>红 / 白</th><th>总帧</th><th>少框</th><th>多框</th><th>配色异常</th><th>其他</th><th>待查占比</th><th>重复来源</th></tr></thead><tbody id="rows"></tbody></table>
 <p>统计按少框、多框、总数相同但配色不符、其他疑点依次归类，每帧只计一次。筛选器保留所有命中的疑点。其他疑点包括面积异常、相邻帧同位置框突变或变色、字色可疑。未命中不代表人工验收通过。重复来源按视频文件 SHA-256 比对。</p>
 <a href="frames.csv">逐帧明细 CSV</a>
@@ -26,14 +26,14 @@ data.forEach((d,i)=>{
  el('vid').add(new Option((i+1)+' · '+d.name.slice(0,8),i));
  let tr=el('rows').insertRow();
  [i+1,d.name,d.target.join(' / '),d.frames.length,...d.stats,(sum(d.stats)*100/d.frames.length).toFixed(1)+'%',d.dup?'第 '+(data.findIndex(v=>v.name===d.dup)+1)+' 段':'—'].forEach((s,j)=>{let t=tr.insertCell();t.textContent=s;if(j>3&&j<8&&s)t.className='bad'});
- tr.onclick=()=>{el('mode').selectedIndex=0;choose(i);el('viewer').scrollIntoView()};
+ tr.onclick=()=>{el('mode').selectedIndex=sum(d.stats)?0:8;choose(i);el('viewer').scrollIntoView()};
 });
 function choose(i){
  current=i;el('vid').value=i;
  [...el('rows').rows].forEach((r,j)=>r.className=i===j?'chosen':'');
  const mode=el('mode'),d=data[i];
  pool=d.frames.filter(r=>mode.value==='全部帧'||(mode.selectedIndex===0?r[3].length:r[3].includes(mode.value)));
- el('jump').max=d.frames.length-1;pos=0;show();
+ el('jump').max=Number(d.frames.at(-1)[0].split('_').pop());pos=0;show();
 }
 function step(n){if(pool.length){pos=(pos+n+pool.length)%pool.length;show()}}
 function show(){
@@ -44,10 +44,14 @@ function show(){
  el('status').textContent=(pos+1)+' / '+pool.length+'　基准红白 '+d.target.join(' / ')+'　检出红白 '+r[1]+' / '+r[2]+'　'+(r[3].join('、')||'未触发规则');
  el('raw').src='../output/images/'+r[0]+'.jpg';el('marked').src='../output/preview/'+r[0]+'.jpg';el('label').href='../output/labels/'+r[0]+'.txt';
 }
-el('jump').onchange=()=>{let n=Number(el('jump').value);if(!data[current].frames[n])return;el('mode').value='全部帧';choose(current);pos=n;show()};
+el('jump').onchange=()=>{let n=Number(el('jump').value);let idx=data[current].frames.findIndex(r=>Number(r[0].split('_').pop())===n);if(idx<0){el('status').textContent='该帧已移出或不存在';return}el('mode').value='全部帧';choose(current);pos=idx;show()};
 el('vid').onchange=()=>choose(+el('vid').value);el('mode').onchange=()=>choose(current);
 document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')step(-1);if(e.key==='ArrowRight')step(1)};
 document.querySelectorAll('img').forEach(im=>im.onclick=()=>window.open(im.src));
-el('mode').value='全部帧';choose(4);pos=Math.floor(pool.length/2);show();
+el('mode').value='全部帧';choose(25);pos=Math.floor(pool.length/2);show();
 </script></html>
+
+
+
+
 

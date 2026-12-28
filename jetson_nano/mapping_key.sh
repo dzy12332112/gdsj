@@ -8,7 +8,7 @@ if [[ ${ROS_DISTRO:-} == noetic ]]; then py=python3; fi
 snapshot=
 cleanup_mode=--close-session
 cleanup() {
-  trap '' INT HUP
+  trap '' INT TERM HUP
   if [[ -n $snapshot ]]; then rm -f -- "$snapshot"; fi
   if [[ -n ${OMNI_MAPPING_LAUNCH_PID:-} || -n ${OMNI_MAPPING_RVIZ_PID:-} ]]; then
     "$py" -B src/omni_navigation/scripts/mapping_replace.py "$cleanup_mode"
@@ -18,6 +18,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 [[ -t 0 ]] || exit 1
 if [[ -n ${SSH_TTY:-} && $(tty) == "$SSH_TTY" ]]; then
   unset OMNI_MAPPING_X11
@@ -35,25 +36,22 @@ status=0
 detached=0
 trap ':' INT
 trap 'detached=1; exec </dev/null >>logs/mapping-exit.log 2>&1' HUP
-# Keep an unsaved map alive on errors or while another launcher takes over.
-cleanup_mode=--close-rviz
 bash run.sh key || status=$?
 trap '' INT  # A second Ctrl+C must not interrupt the save and window cleanup.
 if (( !detached && status != 0 && status != 130 )); then exit "$status"; fi
 
 # map.sh and nav.sh --from-map already save the old map under this lock.
 exec 9>logs/map.start.lock
-flock -n 9 || exit 0
+flock -n 9 || { cleanup_mode=--close-rviz; exit 0; }
 echo '正在保存地图…'
 if ! bash map.sh --save; then
   if [[ -s $snapshot ]]; then
     echo "已保留本次地图缓存 $snapshot" >&2
     snapshot=
   fi
-  echo '存图失败，建图仍在运行时可用 ~/map.sh --save 重试。' >&2
+  echo '存图失败，正在退出遥控。' >&2
   exit 1
 fi
-cleanup_mode=--close-session
 if [[ -n ${OMNI_MAPPING_LAUNCH_PID:-} ]]; then
   echo '地图已保存，正在关闭本次建图窗口和后台节点…'
 else
