@@ -1,0 +1,4 @@
+red seed=0 19.50s sweeps=1 selected=6 own=4 inside=1 nonpush_contacts=0 first_seen=0.28 locks=24 contact_mm=2.8 Finished
+red seed=1 19.94s sweeps=1 selected=5 own=5 inside=1 nonpush_contacts=0 first_seen=0.44 locks=28 contact_mm=0.5 Finished
+red seed=2 19.56s sweeps=1 selected=7 own=4 inside=1 nonpush_contacts=0 first_seen=0.28 locks=29 contact_mm=7.9 Finished
+red {'trials': 3, 'pushes': 3, 'loaded_trips': 3, 'completed_score': 3, 'reached': 3, 'own_inside': np.int64(3), 'touched_before': 0} mean contact mm 3.73

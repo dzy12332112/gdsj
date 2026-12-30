@@ -1,0 +1,89 @@
+test_display_publisher_keeps_latest_without_waiting (jetson_nano.tests.test_chess_camera.CameraTests.test_display_publisher_keeps_latest_without_waiting) ... ok
+test_distorted_cylinder (jetson_nano.tests.test_chess_camera.CameraTests.test_distorted_cylinder) ... ok
+test_front_mount_uses_actual_pusher_offset (jetson_nano.tests.test_chess_camera.CameraTests.test_front_mount_uses_actual_pusher_offset) ... ok
+test_intrinsic (jetson_nano.tests.test_chess_camera.CameraTests.test_intrinsic) ... ok
+test_piece_evaluation_from_letterboxed_detector (jetson_nano.tests.test_chess_camera.CameraTests.test_piece_evaluation_from_letterboxed_detector) ... ok
+test_render_and_validation (jetson_nano.tests.test_chess_camera.CameraTests.test_render_and_validation) ... ok
+test_rgb_and_padding (jetson_nano.tests.test_chess_camera.CameraTests.test_rgb_and_padding) ... ok
+test_usb_camera_mode (jetson_nano.tests.test_chess_camera.CameraTests.test_usb_camera_mode) ... ok
+test_zero_distortion_still_needs_correct_focal_length (jetson_nano.tests.test_chess_camera.CameraTests.test_zero_distortion_still_needs_correct_focal_length) ... ok
+12/12 frames. Axle forward 400.0 mm, left 80.0 mm. Bias x/y [ 0.  -0.1] mm.
+Mean 0.1 mm, max 0.1 mm. Repeatability std x/y [0. 0.] mm.
+12/12 frames. Axle forward 500.0 mm, left 80.0 mm. Bias x/y [-100.    -0.1] mm.
+Mean 100.0 mm, max 100.0 mm. Repeatability std x/y [0. 0.] mm.
+tilt 18, gap 0.40, mean/max 1.25/2.02 mm
+tilt 18, gap 0.60, mean/max 1.40/3.17 mm
+tilt 18, gap 0.80, mean/max 2.68/5.30 mm
+tilt 24, gap 0.40, mean/max 0.32/0.87 mm
+tilt 24, gap 0.60, mean/max 1.11/2.60 mm
+tilt 24, gap 0.80, mean/max 1.37/2.24 mm
+tilt 30, gap 0.40, mean/max 0.82/1.47 mm
+tilt 30, gap 0.60, mean/max 1.70/3.11 mm
+tilt 30, gap 0.80, mean/max 3.43/5.33 mm
+���� 8 �������ӽǡ����������뾵���ɣ�λ�ú����Ҫ���ѷſ���
+test_auto_skip_advances_hint_without_saving (jetson_nano.tests.test_chess_guide.GuideTests.test_auto_skip_advances_hint_without_saving) ... ok
+���� 0 �ţ������м䣬ͣ���Զ��ġ�
+�����������ƣ���������Ч��������������λ�ò��ġ�
+���� 0 �ţ��Ƶ����ϣ�ͣ���Զ��ġ�
+test_auto_waits_for_still_and_distinct_view (jetson_nano.tests.test_chess_guide.GuideTests.test_auto_waits_for_still_and_distinct_view) ... ok
+test_duplicate_view_allows_nearby_tilt_or_position (jetson_nano.tests.test_chess_guide.GuideTests.test_duplicate_view_allows_nearby_tilt_or_position) ... ok
+test_duplicate_view_marks_overlay_invalid (jetson_nano.tests.test_chess_guide.GuideTests.test_duplicate_view_marks_overlay_invalid) ... ok
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+test_failed_popup_falls_back_to_browser (jetson_nano.tests.test_chess_guide.GuideTests.test_failed_popup_falls_back_to_browser) ... ok
+test_guided_session (jetson_nano.tests.test_chess_guide.GuideTests.test_guided_session) ... ERROR
+test_inner_corner_overlay (jetson_nano.tests.test_chess_guide.GuideTests.test_inner_corner_overlay) ... ok
+test_manual_view_rejects_invalid_position_before_save (jetson_nano.tests.test_chess_guide.GuideTests.test_manual_view_rejects_invalid_position_before_save) ... ok
+test_mount_only_requires_intrinsics (jetson_nano.tests.test_chess_guide.GuideTests.test_mount_only_requires_intrinsics) ... ok
+test_panel_keyboard_and_buttons (jetson_nano.tests.test_chess_guide.GuideTests.test_panel_keyboard_and_buttons) ... ok
+δ����ʾ���ڡ��뿪�� MobaXterm �� X server��ͨ�� ssh -X �������ӡ����л�����ҳԤ����
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+ʵʱ�����Ѵ򿪡����ڴ����ﰴ�س���㰴ť��Esc �˳��궨��
+1280 �� 720�����ĵ��Ƹ�ǰ�� 150.0 mm��A4 �� 100% ��ӡ��У���� 100 mm������ǰ��ȷ�Ͼ�ͷ������δ�䡣
+�ֳ����̣��ı������뾵����ѡ���Զ��Ļ��ֶ��ġ���ǰ�س�Ϊ�Զ����㡣
+test_popup_before_first_input (jetson_nano.tests.test_chess_guide.GuideTests.test_popup_before_first_input) ... ok
+test_pose_target_rejects_wrong_position_and_accepts_stable_target (jetson_nano.tests.test_chess_guide.GuideTests.test_pose_target_rejects_wrong_position_and_accepts_stable_target) ... ok
+test_preview (jetson_nano.tests.test_chess_guide.GuideTests.test_preview) ... C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_resume_rechecks_raw_images (jetson_nano.tests.test_chess_guide.GuideTests.test_resume_rechecks_raw_images) ... ok
+test_skip_cannot_erase_failure_or_bypass_range (jetson_nano.tests.test_chess_guide.GuideTests.test_skip_cannot_erase_failure_or_bypass_range) ... ok
+test_skip_mount_and_unseen_checks (jetson_nano.tests.test_chess_guide.GuideTests.test_skip_mount_and_unseen_checks) ... ok
+�ϴ���Ƭ����ͨ�� 1 �š�
+
+======================================================================
+ERROR: test_guided_session (jetson_nano.tests.test_chess_guide.GuideTests.test_guided_session)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_guide.py", line 91, in test_guided_session
+    guide.main()
+    ~~~~~~~~~~^^
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 602, in main
+    data = floor(stream, cfg, folder, intr)
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 454, in floor
+    samples = capture(stream, cfg['image_size'], folder, 'mount', 4)
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 179, in capture
+    p = corners(frame)
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1175, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1179, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1236, in _execute_mock_call
+    result = next(effect)
+StopIteration
+
+----------------------------------------------------------------------
+Ran 25 tests in 1.415s
+
+FAILED (errors=1)

@@ -1,0 +1,29 @@
+test_guided_session (jetson_nano.tests.test_chess_guide.GuideTests.test_guided_session) ... ERROR
+
+======================================================================
+ERROR: test_guided_session (jetson_nano.tests.test_chess_guide.GuideTests.test_guided_session)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_guide.py", line 93, in test_guided_session
+    guide.main()
+    ~~~~~~~~~~^^
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 602, in main
+    data = floor(stream, cfg, folder, intr)
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 454, in floor
+    samples = capture(stream, cfg['image_size'], folder, 'mount', 4)
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\chess\camera_calibration.py", line 179, in capture
+    p = corners(frame)
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1175, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1179, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\unittest\mock.py", line 1236, in _execute_mock_call
+    result = next(effect)
+StopIteration
+
+----------------------------------------------------------------------
+Ran 1 test in 0.303s
+
+FAILED (errors=1)

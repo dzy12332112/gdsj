@@ -1,0 +1,55 @@
+12/12 frames. Axle forward 400.0 mm, left 80.0 mm. Bias x/y [ 0.  -0.1] mm.
+Mean 0.1 mm, max 0.1 mm. Repeatability std x/y [0. 0.] mm.
+12/12 frames. Axle forward 500.0 mm, left 80.0 mm. Bias x/y [-100.    -0.1] mm.
+Mean 100.0 mm, max 100.0 mm. Repeatability std x/y [0. 0.] mm.
+tilt 18, gap 0.40, mean/max 1.25/2.02 mm
+tilt 18, gap 0.60, mean/max 1.40/3.17 mm
+tilt 18, gap 0.80, mean/max 2.68/5.30 mm
+tilt 24, gap 0.40, mean/max 0.32/0.87 mm
+tilt 24, gap 0.60, mean/max 1.11/2.60 mm
+tilt 24, gap 0.80, mean/max 1.37/2.24 mm
+tilt 30, gap 0.40, mean/max 0.82/1.47 mm
+tilt 30, gap 0.60, mean/max 1.70/3.11 mm
+tilt 30, gap 0.80, mean/max 3.43/5.33 mm
+Starting AMCL for red at (0.15, 0.15, 0.0)
+Live camera+TF: 20 frames in 4 s, peak age 230 ms, limit 550 ms
+team=red weight=0.80 map_pose=(0.15, 0.15, 0.0)
+<MagicMock name='Match().run()' id='2373943646528'>
+team=red weight=0.80 map_pose=(0.15, 0.15, 3.141592653589793)
+team=white weight=0.80 map_pose=(2.85, 1.85, 3.141592653589793)
+<MagicMock name='Match().run()' id='2373998764656'>
+team=white weight=0.80 map_pose=(2.85, 1.85, 6.283185307179586)
+amcl | set 2D Pose Estimate |
+amcl | READY | std=0.02,0.02,0.03 | limited start
+amcl | READY | std=0.02,0.02,0.03
+���� 12 ����ͬ�ӽǡ����ƶ����Ľǣ��ٿ�������Զ����ͬ������б��
+���� 0 �ţ������м䣬ͣ���Զ��ġ�
+�����������ƣ���������Ч��������������λ�ò��ġ�
+���� 0 �ţ��Ƶ����ϣ�ͣ���Զ��ġ�
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+δ����ʾ���ڡ��뿪�� MobaXterm �� X server��ͨ�� ssh -X �������ӡ����л�����ҳԤ����
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+ʵʱ�����Ѵ򿪡����ڴ����ﰴ�س���㰴ť��Esc �˳��궨��
+1280 �� 720�����ĵ��Ƹ�ǰ�� 150.0 mm��A4 �� 100% ��ӡ��У���� 100 mm������ǰ��ȷ�Ͼ�ͷ������δ�䡣
+�ֳ����̣��ı������뾵����ѡ���Զ��Ļ��ֶ��ġ���ǰ�س�Ϊ�Զ����㡣
+............................................C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+..........Recording stopped: less than 2 GiB free
+�ϴ���Ƭ����ͨ�� 1 �š�
+Recording: C:\Users\30418\AppData\Local\Temp\tmpyluqn11j\20261230-153850-7fcfa4076e49
+Recording: C:\Users\30418\AppData\Local\Temp\tmpp2wavfmd\20261230-153850-63a890cd8fe6
+............................
+----------------------------------------------------------------------
+Ran 82 tests in 9.423s
+
+OK

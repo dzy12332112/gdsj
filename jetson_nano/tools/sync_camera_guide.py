@@ -1,5 +1,9 @@
 from pathlib import Path
-import paramiko, getpass, hashlib, sys
+import paramiko, hashlib, sys
+if __package__:
+    from .jetson_ssh import connect_jetson
+else:
+    from jetson_ssh import connect_jetson
 root = Path(__file__).resolve().parents[1]/'chess'
 host = '10.253.222.195'
 log = root/'tmp'/'guide-sync.log'
@@ -17,19 +21,10 @@ def run(cmd,expected=0):
     if stdout.channel.recv_exit_status()!=expected:
         raise RuntimeError('Remote check failed')
     return result
+client=paramiko.SSHClient()
 try:
-    for attempt in range(3):
-        client=paramiko.SSHClient()
-        client.load_host_keys(str(Path.home()/'.ssh'/'known_hosts'))
-        report('Jetson calibration upload | jetson@'+host+' | waiting for SSH password')
-        try:
-            client.connect(host,username='jetson',password=getpass.getpass('SSH password (hidden): '),allow_agent=False,look_for_keys=False,timeout=10,auth_timeout=15)
-            break
-        except paramiko.AuthenticationException:
-            client.close()
-            report('Login failed')
-    else:
-        raise RuntimeError('Check login')
+    report('Jetson calibration upload | jetson@'+host)
+    connect_jetson(client, host, password_attempts=3)
     run('set -e; hostname; test "$(hostname)" = yahboom; cd ~/omni_chess/chess; ls geometry.py calibrate.py settings.json; ls /dev/video* || true')
     with client.open_sftp() as s:
         s.chdir('/home/jetson/omni_chess/chess')

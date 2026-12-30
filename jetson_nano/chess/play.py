@@ -355,6 +355,8 @@ def main():
     parser.add_argument('--weight', type=float)
     parser.add_argument('--trips', type=int, help='limit number of pushes')
     parser.add_argument('--model', type=Path)
+    parser.add_argument('--new-car', action='store_true',
+                        help='Three-wheel chassis with two forward centreline pushrods')
 
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--race', action='store_true', help='Two fitted side rods, faster drive')
@@ -369,6 +371,11 @@ def main():
         parser.error('--launch requires --execute or --check')
     race = args.race or ((simulation or args.launch) and not args.standard)
     cfg = simulation_settings(race) if simulation else settings(race)
+    if args.new_car:
+        if not simulation:
+            parser.error('--new-car is simulation-only until the new chassis is measured')
+        from simulate import new_car_settings
+        cfg = new_car_settings(cfg)
     print('Profile %s, total bar %.1f mm, speed travel/push %.3f/%.3f m/s' %
           ('race' if race else 'standard', 1000*cfg['bar_width'], cfg['travel_speed'], cfg['push_speed']))
     if args.weight is not None:
@@ -379,7 +386,10 @@ def main():
         parser.error('Trips must be positive')
     if simulation:
         from duel import duel
-        pitch, reason = duel(args.team, cfg, 0, args.trips, rival_cfg=simulation_settings(race))
+        rival_cfg = simulation_settings(race)
+        if args.new_car:
+            rival_cfg = new_car_settings(rival_cfg)
+        pitch, reason = duel(args.team, cfg, 0, args.trips, rival_cfg=rival_cfg)
         print('Simulation only:', reason, 'own inside:', pitch.scored(),
               'opponent inside:', pitch.arena.cars[1].scored())
         print('Tactics:', pitch.events)

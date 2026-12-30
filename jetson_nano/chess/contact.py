@@ -10,6 +10,9 @@ def predict(plans, pieces, team, cfg, protect=False):
     if not plans:
         return []
     r, half = cfg['piece_radius'], cfg['bar_width']/2
+    dual = cfg.get('pushrod_mode') == 'dual_centerline'
+    offsets = cfg.get('pushrod_offsets', (0.,))
+    rod_r = cfg.get('pushrod_width', 0.)/2
     start = np.array([p.stage for p in plans])[:, None, :]
     yaw = np.array([p.yaw for p in plans])
     axes = np.stack((np.cos(yaw), np.sin(yaw)), axis=1)
@@ -30,13 +33,23 @@ def predict(plans, pieces, team, cfg, protect=False):
     for step in np.arange(.012, length.max()+.012, .012):
         bar = cfg['bar_x']+np.minimum(length, step)[:, None]
         for _ in range(3):
-            vx = xy[:, :, 0]-bar
-            vy = xy[:, :, 1]-np.clip(xy[:, :, 1], -half, half)
-            scale = np.maximum(0., r/np.sqrt(vx*vx+vy*vy+1e-14)-1.)
-            if linked is not None:
-                linked |= scale > 0.
-            xy[:, :, 0] += vx*scale
-            xy[:, :, 1] += vy*scale
+            if dual:
+                for offset in offsets:
+                    vx = xy[:, :, 0]-bar
+                    vy = xy[:, :, 1]-offset
+                    scale = np.maximum(0., (r+rod_r)/np.sqrt(vx*vx+vy*vy+1e-14)-1.)
+                    if linked is not None:
+                        linked |= scale > 0.
+                    xy[:, :, 0] += vx*scale
+                    xy[:, :, 1] += vy*scale
+            else:
+                vx = xy[:, :, 0]-bar
+                vy = xy[:, :, 1]-np.clip(xy[:, :, 1], -half, half)
+                scale = np.maximum(0., r/np.sqrt(vx*vx+vy*vy+1e-14)-1.)
+                if linked is not None:
+                    linked |= scale > 0.
+                xy[:, :, 0] += vx*scale
+                xy[:, :, 1] += vy*scale
             if not len(i):
                 break
             dx = xy[:, i, 0]-xy[:, j, 0]

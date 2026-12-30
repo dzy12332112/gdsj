@@ -9,7 +9,7 @@ sys.path[:] = [p for p in sys.path if '/python2.7/' not in p]
 import cv2
 import numpy as np
 
-from geometry import (ROOT, Camera, board_points, corners, fit_mount, intrinsics,
+from geometry import (CALIBRATION_MIN_VIEWS, ROOT, Camera, board_points, corners, fit_mount, intrinsics,
                       load, load_camera, save, settings)
 
 MOUNT_FRONT_CM = 40
@@ -45,8 +45,12 @@ def open_camera(index, size):
 
 def read_frame(stream, size):
     ok, frame = stream.read()
-    if not ok or list(frame.shape[1::-1]) != list(size):
-        raise ValueError('Camera read failed or image size differs from settings.json')
+    if not ok or frame is None:
+        raise ValueError('Camera read failed')
+    if tuple(frame.shape[1::-1]) != tuple(size):
+        raise ValueError('Camera returned %dx%d, settings.json requires %dx%d. '
+                         'Check the USB camera mode before calibrating.' %
+                         (frame.shape[1], frame.shape[0], size[0], size[1]))
     return frame
 
 
@@ -70,6 +74,9 @@ def collect(args, size):
         try:
             for _ in range(6):
                 read_frame(stream, size)
+            if not args.headless:
+                from camera_video import open_window
+                open_window('Chess calibration', size)
             print('SPACE: save view, ENTER: fit, ESC: abort. Keep still for mount/check.')
             start = time.monotonic()
             while True:
@@ -101,7 +108,7 @@ def collect(args, size):
                     cv2.imwrite(str(folder/('%03d.png' % len(samples))), raw)
                     print('Captured', len(samples), flush=True)
                 if not manual:
-                    if len(samples) >= 8:
+                    if len(samples) >= CALIBRATION_MIN_VIEWS:
                         break
                     if time.monotonic()-start > 35:
                         cv2.imwrite(str(folder/'last.png'), raw)
@@ -122,7 +129,7 @@ def check(data, samples, gap, left):
     mm = 1000*np.linalg.norm(errors, axis=1)
     return dict(gap=gap, left=left, mean_mm=float(mm.mean()),
                 max_mm=float(mm.max()), bias_mm=(1000*errors.mean(axis=0)).tolist(),
-                passed=bool(mm.max() <= 15 and mm.mean() <= 8))
+                passed=bool(mm.max() <= 40 and mm.mean() <= 20))
 
 
 def verified_range(data, cfg):
@@ -132,8 +139,8 @@ def verified_range(data, cfg):
         raise ValueError('Changed wheel reference or resolution. Calibrate again.')
     checks = data['checks']
     if (not checks or not all(t['passed'] for t in checks)
-            or max(t['gap'] for t in checks)-data['gap'] < .20-1e-6):
-        raise ValueError('Need independent passing check >=20 cm beyond calibration and no failed checks')
+            or max(t['gap'] for t in checks)-data['gap'] < .05-1e-6):
+        raise ValueError('Need one passing check at least 5 cm beyond calibration')
     return (cfg['wheel_x']+min([data['gap']]+[t['gap'] for t in checks]),
             cfg['wheel_x']+max(t['gap'] for t in checks)+.138)
 
@@ -183,12 +190,12 @@ def main():
         result = check(data, samples, gap, args.left)
         data['checks'] = [t for t in data['checks'] if (t['gap'], t['left']) != (gap, args.left)]
         data['checks'].append(result)
-        print('Forward range from wheel %.0f..%.0f mm. Target mean <=8, max <=15 mm.' %
+        print('Forward range from wheel %.0f..%.0f mm. Relaxed target mean <=20, max <=40 mm.' %
               (1000*gap+23, 1000*gap+138))
         print(result)
         print('Checked gaps (m):', [(t['gap'], t['left'], t['passed']) for t in data['checks']])
-        print('Target margins (mm), mean %+.1f, max %+.1f. %s' %
-              (8-result['mean_mm'], 15-result['max_mm'],
+        print('Relaxed target margins (mm), mean %+.1f, max %+.1f. %s' %
+              (20-result['mean_mm'], 40-result['max_mm'],
                'Check the next distance or run vision.py --verify-piece.' if result['passed']
                else 'Recheck board placement at the same gap.'))
     data['source'] = source

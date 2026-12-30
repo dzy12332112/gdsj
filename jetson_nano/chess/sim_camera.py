@@ -13,7 +13,8 @@ from strategy import Piece, local
 
 
 def optical_model(cfg):
-    width, height = cfg['image_size']
+    # Preserve the pixel scale used to tune the simulated noise and occlusions.
+    width, height = cfg.get('simulation_image_size', cfg['image_size'])
     f = .64*width
     s, c = math.sin(math.radians(24)), math.cos(math.radians(24))
     rotation = np.array([[0., -1, 0], [-s, 0, -c], [c, 0, -s]])

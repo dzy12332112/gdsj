@@ -71,6 +71,7 @@ class CameraTests(unittest.TestCase):
         self.assertTrue(check(correct, observed(.80), .80, 0.)['passed'])
 
     def test_render_and_validation(self):
+        cfg = dict(settings(), image_size=SIZE)
         for angle in (18, 24, 30):
             original = synthetic(angle)
             truth = Camera(original)
@@ -79,7 +80,7 @@ class CameraTests(unittest.TestCase):
             data = fit_mount(original, np.array([p]), .13, .20)
             self.assertLess(np.linalg.norm(data['center']-truth.center), .004)
             with self.assertRaises(ValueError):
-                verified_range(data, settings())
+                verified_range(data, cfg)
             for gap in (.4, .6, .8):
                 q = corners(render(truth, gap, .08))
                 self.assertIsNotNone(q)
@@ -88,12 +89,12 @@ class CameraTests(unittest.TestCase):
                       (angle, gap, result['mean_mm'], result['max_mm']))
                 self.assertTrue(result['passed'])
                 data['checks'].append(result)
-            verified_range(data, settings())
+            verified_range(data, cfg)
             bad = check(data, [q], .9, 0)
             self.assertFalse(bad['passed'])
             data['checks'].append(bad)
             with self.assertRaises(ValueError):
-                verified_range(data, settings())
+                verified_range(data, cfg)
 
     def test_intrinsic(self):
         data = synthetic()
@@ -123,15 +124,33 @@ class CameraTests(unittest.TestCase):
             cam.plane([(640, -100)])
 
     def test_usb_camera_mode(self):
-        from calibrate import open_camera
+        from calibrate import open_camera, read_frame
+        size = settings()['image_size']
+        self.assertEqual(size, [1920, 1080])
         with patch('calibrate.cv2.VideoCapture') as capture, patch('camera_recording.threading.Thread.start'):
-            wrapped = open_camera(0,[1280,720])
+            wrapped = open_camera(0, size)
             stream = wrapped.camera
             self.assertIs(stream, capture.return_value)
             capture.assert_called_once_with(0,cv2.CAP_V4L2)
             stream.set.assert_any_call(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'MJPG'))
-            stream.set.assert_any_call(cv2.CAP_PROP_FRAME_WIDTH,1280)
-            stream.set.assert_any_call(cv2.CAP_PROP_FRAME_HEIGHT,720)
+            stream.set.assert_any_call(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+            stream.set.assert_any_call(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+            stream.read.return_value = (True, np.zeros((720, 1280, 3), np.uint8))
+            with self.assertRaisesRegex(ValueError, '1280x720.*1920x1080'):
+                read_frame(wrapped, size)
+
+    def test_display_gets_entire_camera_frame(self):
+        import camera_video
+        import queue
+        frames = queue.Queue(1)
+        raw = np.zeros((1080, 1920, 3), np.uint8)
+        raw[0, 0], raw[-1, -1] = 88, 212
+        camera_video.publish(frames, 1, raw, None)
+        camera_video.publish(frames, 2, raw, [])
+        seq, frame, boxes, _ = frames.get_nowait()
+        self.assertEqual(seq, 1)
+        self.assertIsNone(boxes)
+        np.testing.assert_array_equal(frame, raw)
 
     def test_display_publisher_keeps_latest_without_waiting(self):
         import camera_video
@@ -170,7 +189,7 @@ class CameraTests(unittest.TestCase):
         np.testing.assert_allclose(blob[0,:,500,0]*255,114,atol=.001)
 
     def test_piece_evaluation_from_letterboxed_detector(self):
-        cfg, cam = settings(), Camera(synthetic())
+        cfg, cam = dict(settings(), image_size=SIZE), Camera(synthetic())
         ring = [(x+.0335*math.cos(a), y+.0335*math.sin(a), z)
                 for x, y in [(.53, .08)] for z in (0., .017) for a in np.arange(0, 6.29, .02)]
         uv = cam.project(ring)*.5+[0., 140.]

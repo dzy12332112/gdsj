@@ -42,6 +42,18 @@ def draw_placement(canvas, face, diagram):
     def text(x, y, content, color=PAPER, size=15, weight='normal'):
         canvas.create_text(x, y, text=content, fill=color, font=(face, -size, weight))
 
+    if diagram[0] == 'result':
+        _, stage, filename, metrics = diagram
+        text(146, 32, stage+'标定结果', MINT, 17, 'bold')
+        for i, (label, value) in enumerate(metrics):
+            y = 87+i*54
+            canvas.create_line(18, y-27, 274, y-27, fill=GUIDE)
+            canvas.create_text(18, y, anchor='w', text=label, fill=MUTED, font=(face, -14))
+            canvas.create_text(274, y, anchor='e', text=value, fill=PAPER, font=(face, -15, 'bold'))
+        canvas.create_rectangle(18, 292, 274, 338, outline='', fill=INK)
+        text(146, 315, filename, MINT, 15)
+        return
+
     if diagram[0] == 'hand':
         _, index, title = diagram
         x, y, width, tilt = HAND[index]

@@ -1,6 +1,5 @@
 """Deploy the signed-off local archive over one host-key-checked SSH session."""
 import argparse
-from getpass import getpass
 import hashlib
 from pathlib import Path
 import shlex
@@ -10,6 +9,11 @@ import zipfile
 import io
 
 import paramiko
+
+if __package__:
+    from .jetson_ssh import connect_jetson
+else:
+    from jetson_ssh import connect_jetson
 
 ROOT = Path(__file__).resolve().parents[1] / 'chess'
 LOG = ROOT / 'tmp' / 'jetson-deploy.log'
@@ -228,22 +232,7 @@ def main():
     LOG.parent.mkdir(exist_ok=True)
     LOG.write_text('', encoding='utf8')
     with paramiko.SSHClient() as client:
-        client.load_host_keys(str(Path.home()/'.ssh'/'known_hosts'))
-        if args.host not in client.get_host_keys():
-            raise ValueError('No trusted SSH host key for this board')
-        if not sys.stdin.isatty():
-            raise RuntimeError('Run in an interactive terminal')
-        report('SSH login required for jetson@'+args.host)
-        for attempt in range(2):
-            try:
-                client.connect(args.host, username='jetson', password=getpass('SSH password (hidden): '),
-                               allow_agent=False, look_for_keys=False, timeout=10, auth_timeout=15)
-                break
-            except paramiko.AuthenticationException:
-                client.close()
-                if attempt:
-                    raise
-                report('Login failed. Check the account password.')
+        connect_jetson(client, args.host, password_attempts=2)
         client.get_transport().set_keepalive(15)
         if args.resume:
             resume(client)

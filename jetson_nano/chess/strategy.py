@@ -39,6 +39,14 @@ def to_map(xy, pose):
     return pose[0]+xy[0]*c-xy[1]*s, pose[1]+xy[0]*s+xy[1]*c
 
 
+def pushrod_support(side, cfg, margin=0.):
+    """Whether a local lateral coordinate can be driven by the installed rods."""
+    if cfg.get('pushrod_mode') == 'dual_centerline':
+        half = cfg['pushrod_width']/2 + margin
+        return any(abs(side-offset) <= half for offset in cfg['pushrod_offsets'])
+    return abs(side) <= cfg['bar_width']/2 + margin
+
+
 def local(xy, pose):
     c, s = unit(pose[2])
     x, y = sub(xy, pose)
@@ -164,7 +172,9 @@ def candidates(pieces, team, cfg, standoff, partial=False):
             for p in available:
                 delta = sub(p.xy, aim)
                 back, side = -dot(delta, u), dot(delta, n)
-                if back >= 0 and abs(side) <= reach:
+                support_margin = (cfg.get('pushrod_support_margin', cfg['piece_radius'])
+                                  if cfg.get('pushrod_mode') == 'dual_centerline' else 0.)
+                if back >= 0 and pushrod_support(side, cfg, support_margin):
                     hits.append((back, side, p))
             if not hits:
                 continue

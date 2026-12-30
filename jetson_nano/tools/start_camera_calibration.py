@@ -12,7 +12,7 @@ def main():
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]*', args.host):
         parser.error('Invalid host')
     command = 'cd ~/omni_chess && exec bash chess/calibrate.sh --camera %d' % args.camera
-    print('连接 jetson@%s，请在本窗口输入 SSH 密码，输入时不显示字符。' % args.host, flush=True)
+    print('正在连接 jetson@%s …' % args.host, flush=True)
     return subprocess.call(['ssh', '-X', '-tt', '-o', 'StrictHostKeyChecking=yes',
                             '-o', 'ConnectTimeout=10', 'jetson@'+args.host, command])
 

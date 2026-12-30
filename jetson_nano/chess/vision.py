@@ -206,6 +206,9 @@ def main():
                 read_frame(stream, size)
             if args.verify_piece:
                 return measure_single(stream, cam, forward, cfg, args.verify_piece)
+            if args.live:
+                from camera_video import open_window
+                open_window('Axle to centre / Esc', size)
         while True:
             raw = read_frame(stream, size) if stream else cv2.imread(args.image)
             if raw is None or (cam and list(raw.shape[1::-1]) != size):

@@ -8,12 +8,10 @@ import time
 
 
 def publish(frames, seq, image, boxes):
-    import cv2
-    # Never wait for X11 in the inference process.
+    # The display process receives a separate copy through the queue. Do not
+    # modify this array here: the recorder can still be encoding the same frame.
     try:
-        h,w = image.shape[:2]
-        small = cv2.resize(image,(480,round(h*480/w)))
-        frames.put_nowait((seq,small,boxes,time.monotonic(),w,h))
+        frames.put_nowait((seq, image, boxes, time.monotonic()))
     except queue.Full:
         pass
 
@@ -22,7 +20,7 @@ class Publisher:
     """Prepare display frames away from the inference/control loop.
 
     The display is diagnostic only.  Keep one pending source frame and let a
-    low-priority worker do the resize and queue handoff.  A slow X11 client
+    worker handle the queue handoff.  A slow X11 client
     therefore cannot add image processing or a blocking queue operation to
     the real-time path.
     """
@@ -60,6 +58,27 @@ class Publisher:
         self.thread.join(.5)
 
 
+def open_window(title, size):
+    """Display the whole image, with scaling confined to the resizable window."""
+    import cv2
+    width, height = 1200, 675
+    try:
+        import tkinter as tk
+    except ImportError:
+        pass
+    else:
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            width, height = root.winfo_screenwidth()-80, root.winfo_screenheight()-140
+            root.destroy()
+        except tk.TclError:
+            pass
+    scale = min(1., max(1, width)/size[0], max(1, height)/size[1])
+    cv2.namedWindow(title, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+    cv2.resizeWindow(title, round(size[0]*scale), round(size[1]*scale))
+
+
 def show(team, frames, stop):
     import cv2
     import numpy as np
@@ -68,33 +87,43 @@ def show(team, frames, stop):
             os.nice(10)
         except OSError:
             pass
-    title = 'USB Chess | '+team.upper()+' | Q closes video'
-    cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    title = None
+    overlays = True
     last = time.monotonic()
     try:
         while not stop.is_set():
             try:
-                seq, im, boxes, stamp, width, height = frames.get(timeout=.1)
+                seq, im, boxes, stamp = frames.get(timeout=.1)
             except queue.Empty:
+                if title is None:
+                    continue
                 if time.monotonic()-last > 2:
-                    blank = np.zeros((270,480,3), dtype=np.uint8)
+                    blank = np.zeros_like(im)
                     cv2.putText(blank,'Waiting for camera...', (40,140),0,.75,(220,220,220),2)
                     cv2.imshow(title,blank)
             else:
                 if time.monotonic()-stamp > 1:
                     continue
                 last = time.monotonic()
-                h,w = im.shape[:2]
-                for label, (x,y,r,b), conf in boxes:
-                    col = (40,60,255) if label=='red' else (255,245,120)
-                    x,y,r,b = int(x*w/width),int(y*h/height),int(r*w/width),int(b*h/height)
-                    cv2.rectangle(im,(x,y),(r,b),col,2)
-                    cv2.putText(im,'%s %.2f'%(label,conf),(x,max(y-4,15)),0,.45,col,1)
-                cv2.rectangle(im,(0,0),(200,20),(25,25,25),-1)
-                cv2.putText(im,'%s   #%d   %d pieces'%(team.upper(),seq,len(boxes)),(5,15),0,.48,(255,255,255),1)
+                if title is None:
+                    w, h = im.shape[1::-1]
+                    mode = 'RAW' if boxes is None else 'R toggles overlays'
+                    title = 'USB Chess | %s | %dx%d | %s | Q closes video' % (team.upper(), w, h, mode)
+                    open_window(title, (w, h))
+                if overlays and boxes is not None:
+                    for label, box, conf in boxes:
+                        col = (40,60,255) if label=='red' else (255,245,120)
+                        x, y, r, b = map(int, box)
+                        cv2.rectangle(im,(x,y),(r,b),col,2)
+                        cv2.putText(im,'%s %.2f'%(label,conf),(x,max(y-4,15)),0,.45,col,1)
+                    cv2.rectangle(im,(0,0),(200,20),(25,25,25),-1)
+                    cv2.putText(im,'%s   #%d   %d pieces'%(team.upper(),seq,len(boxes)),(5,15),0,.48,(255,255,255),1)
                 cv2.imshow(title,im)
-            if cv2.waitKey(1)&255 in (27,ord('q'),ord('Q')):
+            key = cv2.waitKey(1) & 255
+            if key in (27,ord('q'),ord('Q')):
                 break
+            if key in (ord('r'), ord('R')):
+                overlays = not overlays
     except KeyboardInterrupt:
         pass
     finally:
@@ -106,7 +135,7 @@ class Display:
         if not os.environ.get('DISPLAY'):
             raise RuntimeError('Enable X11 forwarding in MobaXterm and reconnect via SSH')
         ctx = multiprocessing.get_context('spawn')
-        self.frames = ctx.Queue(2)
+        self.frames = ctx.Queue(1)
         self.stop = ctx.Event()
         self.process = ctx.Process(target=show,args=(team,self.frames,self.stop),daemon=True)
         self.process.start()
@@ -121,12 +150,12 @@ class Display:
         self.frames.close()
 
 
-def main(team, camera):
+def main(team, camera, raw=False):
     from play import Video
     from geometry import ROOT, settings
     from vision import backend, detect
     cfg = settings()
-    forward = backend(ROOT/'chess.engine')
+    forward = None if raw else backend(ROOT/'chess.engine')
     stream = Video(camera, cfg['image_size'])
     display = None
     publisher = None
@@ -137,14 +166,15 @@ def main(team, camera):
         start = time.monotonic()
         while display.process.is_alive():
             stamp, frame = stream.fresh(stamp)
-            boxes = detect(forward,frame,cfg['confidence'])
+            boxes = None if raw else detect(forward,frame,cfg['confidence'])
             seq += 1
             count += 1
             publisher.submit(seq, frame, boxes)
             now = time.monotonic()
             if now-start >= 5:
-                print('%s | TensorRT 640x640 | %.2f FPS | %d pieces' %
-                      (team,count/(now-start),len(boxes)),flush=True)
+                mode = 'raw' if raw else 'TensorRT | %d pieces' % len(boxes)
+                print('%s | USB %dx%d | %.2f FPS | %s' %
+                      (team, frame.shape[1], frame.shape[0], count/(now-start), mode), flush=True)
                 start,count = now,0
         if display.process.exitcode:
             raise RuntimeError('Camera window failed. Check MobaXterm X11 forwarding.')
@@ -161,9 +191,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('team', choices=['red','white'])
     parser.add_argument('--camera', type=int, default=0)
+    parser.add_argument('--raw', action='store_true', help='full camera view without inference or overlays')
     args = parser.parse_args()
     try:
-        main(args.team, args.camera)
+        main(args.team, args.camera, args.raw)
     except KeyboardInterrupt:
         pass
     except RuntimeError as exc:

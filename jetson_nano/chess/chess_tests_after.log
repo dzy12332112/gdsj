@@ -1,0 +1,224 @@
+test_display_publisher_keeps_latest_without_waiting (test_chess_camera.CameraTests.test_display_publisher_keeps_latest_without_waiting) ... ok
+test_distorted_cylinder (test_chess_camera.CameraTests.test_distorted_cylinder) ... ok
+test_front_mount_uses_actual_pusher_offset (test_chess_camera.CameraTests.test_front_mount_uses_actual_pusher_offset) ... ok
+test_intrinsic (test_chess_camera.CameraTests.test_intrinsic) ... ok
+test_piece_evaluation_from_letterboxed_detector (test_chess_camera.CameraTests.test_piece_evaluation_from_letterboxed_detector) ... ok
+test_render_and_validation (test_chess_camera.CameraTests.test_render_and_validation) ... ok
+test_rgb_and_padding (test_chess_camera.CameraTests.test_rgb_and_padding) ... ok
+test_usb_camera_mode (test_chess_camera.CameraTests.test_usb_camera_mode) ... ok
+test_zero_distortion_still_needs_correct_focal_length (test_chess_camera.CameraTests.test_zero_distortion_still_needs_correct_focal_length) ... ok
+test_bad_engine_preserves_installed_file (test_chess_deploy.DeploymentTests.test_bad_engine_preserves_installed_file) ... ok
+test_clean_export (test_chess_deploy.DeploymentTests.test_clean_export) ... ok
+test_engine_binding_and_memory_directions (test_chess_deploy.DeploymentTests.test_engine_binding_and_memory_directions) ... ok
+12/12 frames. Axle forward 400.0 mm, left 80.0 mm. Bias x/y [ 0.  -0.1] mm.
+Mean 0.1 mm, max 0.1 mm. Repeatability std x/y [0. 0.] mm.
+12/12 frames. Axle forward 500.0 mm, left 80.0 mm. Bias x/y [-100.    -0.1] mm.
+Mean 100.0 mm, max 100.0 mm. Repeatability std x/y [0. 0.] mm.
+tilt 18, gap 0.40, mean/max 1.25/2.02 mm
+tilt 18, gap 0.60, mean/max 1.40/3.17 mm
+tilt 18, gap 0.80, mean/max 2.68/5.30 mm
+tilt 24, gap 0.40, mean/max 0.32/0.87 mm
+tilt 24, gap 0.60, mean/max 1.11/2.60 mm
+tilt 24, gap 0.80, mean/max 1.37/2.24 mm
+tilt 30, gap 0.40, mean/max 0.82/1.47 mm
+tilt 30, gap 0.60, mean/max 1.70/3.11 mm
+tilt 30, gap 0.80, mean/max 3.43/5.33 mm
+Starting AMCL for red at (0.15, 0.15, 0.0)
+test_launch_cleanup_on_seed_failure (test_chess_deploy.DeploymentTests.test_launch_cleanup_on_seed_failure) ... ok
+Live camera+TF: 20 frames in 4 s, peak age 230 ms, limit 550 ms
+test_live_latency_preflight (test_chess_deploy.DeploymentTests.test_live_latency_preflight) ... ok
+test_one_terminal_start (test_chess_deploy.DeploymentTests.test_one_terminal_start) ... ok
+test_reject_wrong_colour_or_location (test_chess_deploy.DeploymentTests.test_reject_wrong_colour_or_location) ... ok
+test_seed_once_and_wait_for_full_ready (test_chess_deploy.DeploymentTests.test_seed_once_and_wait_for_full_ready) ... ok
+test_body_occlusion_does_not_generate_white_piece (test_chess_duel.DuelTests.test_body_occlusion_does_not_generate_white_piece) ... ok
+test_end_check_detects_padded_ticks_on_either_side (test_chess_duel.DuelTests.test_end_check_detects_padded_ticks_on_either_side) ... ok
+test_locked_pieces_and_opposite_goal_exception (test_chess_duel.DuelTests.test_locked_pieces_and_opposite_goal_exception) ... ok
+test_normal_push_cannot_cross_stored_score (test_chess_duel.DuelTests.test_normal_push_cannot_cross_stored_score) ... ok
+test_old_tensorrt_engine_never_reused (test_chess_duel.DuelTests.test_old_tensorrt_engine_never_reused) ... ok
+test_recovery_from_camera_and_actual_contact (test_chess_duel.DuelTests.test_recovery_from_camera_and_actual_contact) ... ok
+test_shared_world_different_views (test_chess_duel.DuelTests.test_shared_world_different_views) ... ok
+test_trigger_independent_and_no_double_count (test_chess_duel.DuelTests.test_trigger_independent_and_no_double_count) ... ok
+test_faster_camera_waits_for_next_tf (test_chess_feedback.FeedbackTests.test_faster_camera_waits_for_next_tf) ... ok
+test_fresh_frame_corrects_both_sides (test_chess_feedback.FeedbackTests.test_fresh_frame_corrects_both_sides) ... ok
+test_lost_wrong_colour_and_blind_zone (test_chess_feedback.FeedbackTests.test_lost_wrong_colour_and_blind_zone) ... ok
+test_null_image_hides_truth (test_chess_feedback.FeedbackTests.test_null_image_hides_truth) ... ok
+test_pixels_not_map_positions (test_chess_feedback.FeedbackTests.test_pixels_not_map_positions) ... ok
+test_simulated_slip (test_chess_feedback.FeedbackTests.test_simulated_slip) ... ok
+test_time_alignment (test_chess_feedback.FeedbackTests.test_time_alignment) ... ok
+test_auto_skip_advances_hint_without_saving (test_chess_guide.GuideTests.test_auto_skip_advances_hint_without_saving) ... ok
+team=red weight=0.80 map_pose=(0.15, 0.15, 0.0)
+<MagicMock name='Match().run()' id='1895414962160'>
+team=red weight=0.80 map_pose=(0.15, 0.15, 3.141592653589793)
+team=white weight=0.80 map_pose=(2.85, 1.85, 3.141592653589793)
+<MagicMock name='Match().run()' id='1895470309328'>
+team=white weight=0.80 map_pose=(2.85, 1.85, 6.283185307179586)
+amcl | set 2D Pose Estimate |
+amcl | READY | std=0.02,0.02,0.03 | limited start
+amcl | READY | std=0.02,0.02,0.03
+���� 12 ����ͬ�ӽǡ����ƶ����Ľǣ��ٿ�������Զ����ͬ������б��
+���� 0 �ţ������м䣬ͣ���Զ��ġ�
+�����������ƣ���������Ч��������������λ�ò��ġ�
+���� 0 �ţ��Ƶ����ϣ�ͣ���Զ��ġ�
+test_auto_waits_for_still_and_distinct_view (test_chess_guide.GuideTests.test_auto_waits_for_still_and_distinct_view) ... ok
+test_duplicate_view_marks_overlay_invalid (test_chess_guide.GuideTests.test_duplicate_view_marks_overlay_invalid) ... ok
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+test_failed_popup_falls_back_to_browser (test_chess_guide.GuideTests.test_failed_popup_falls_back_to_browser) ... ok
+test_guided_session (test_chess_guide.GuideTests.test_guided_session) ... ok
+test_inner_corner_overlay (test_chess_guide.GuideTests.test_inner_corner_overlay) ... ok
+test_manual_view_rejects_invalid_position_before_save (test_chess_guide.GuideTests.test_manual_view_rejects_invalid_position_before_save) ... ok
+test_mount_only_requires_intrinsics (test_chess_guide.GuideTests.test_mount_only_requires_intrinsics) ... ok
+test_panel_keyboard_and_buttons (test_chess_guide.GuideTests.test_panel_keyboard_and_buttons) ... ok
+δ����ʾ���ڡ��뿪�� MobaXterm �� X server��ͨ�� ssh -X �������ӡ����л�����ҳԤ����
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+��� 0���ֱ��� [1280, 720]���������Ƹ�ǰ�� 150.0 mm����˶�ʵ�������������˳��޸� settings.json��
+A4 ����100%��ӡ��У����100 mm������230��161 mm���̶����;�ͷ���ر������������
+���ڴ� Jetson Calibration ʵʱ���ڡ�
+ʵʱ�����Ѵ򿪡����ڴ����ﰴ�س���㰴ť��Esc �˳��궨��
+1280 �� 720�����ĵ��Ƹ�ǰ�� 150.0 mm��A4 �� 100% ��ӡ��У���� 100 mm������ǰ��ȷ�Ͼ�ͷ������δ�䡣
+�ֳ����̣��ı������뾵����ѡ���Զ��Ļ��ֶ��ġ���ǰ�س�Ϊ�Զ����㡣
+test_popup_before_first_input (test_chess_guide.GuideTests.test_popup_before_first_input) ... ok
+test_pose_target_rejects_wrong_position_and_accepts_stable_target (test_chess_guide.GuideTests.test_pose_target_rejects_wrong_position_and_accepts_stable_target) ... ok
+test_preview (test_chess_guide.GuideTests.test_preview) ... C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\30418\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_resume_rechecks_raw_images (test_chess_guide.GuideTests.test_resume_rechecks_raw_images) ... ok
+test_skip_cannot_erase_failure_or_bypass_range (test_chess_guide.GuideTests.test_skip_cannot_erase_failure_or_bypass_range) ... ok
+test_skip_mount_and_unseen_checks (test_chess_guide.GuideTests.test_skip_mount_and_unseen_checks) ... ok
+test_dimensions_speed_and_confirmation (test_chess_race.RaceTests.test_dimensions_speed_and_confirmation) ... FAIL
+test_group_clear_and_recovery_with_mixed_row_in_opposing_goal (test_chess_race.RaceTests.test_group_clear_and_recovery_with_mixed_row_in_opposing_goal) ... ERROR
+test_no_false_contact_from_remote_static_row (test_chess_race.RaceTests.test_no_false_contact_from_remote_static_row) ... ok
+test_two_extensions_actually_push_four_discs (test_chess_race.RaceTests.test_two_extensions_actually_push_four_discs) ... FAIL
+�ϴ���Ƭ����ͨ�� 1 �š�
+test_low_space (test_chess_recording.RecordingTest.test_low_space) ... Recording stopped: less than 2 GiB free
+Recording: C:\Users\30418\AppData\Local\Temp\tmpm3hsg53x\20261230-152010-c2c257fc9c3c
+ok
+Recording: C:\Users\30418\AppData\Local\Temp\tmpwofnd_n5\20261230-152010-6baffcc98c78
+test_segments (test_chess_recording.RecordingTest.test_segments) ... ok
+test_stalled_worker_keeps_last_frame_only (test_chess_recording.RecordingTest.test_stalled_worker_keeps_last_frame_only) ... ok
+test_fault_is_terminal_even_in_full_match (test_chess_return.ReturnTests.test_fault_is_terminal_even_in_full_match) ... ok
+test_glance_in_motion_uses_two_distinct_onboard_frames (test_chess_return.ReturnTests.test_glance_in_motion_uses_two_distinct_onboard_frames) ... ok
+test_match_reopens_after_blocked_series_without_resetting_deadline (test_chess_return.ReturnTests.test_match_reopens_after_blocked_series_without_resetting_deadline) ... ok
+test_new_arrivals_require_completion_and_contact (test_chess_return.ReturnTests.test_new_arrivals_require_completion_and_contact) ... ok
+test_no_recovery_of_own_load_inside_or_enemy (test_chess_return.ReturnTests.test_no_recovery_of_own_load_inside_or_enemy) ... ok
+test_no_timer_route_or_remote_response (test_chess_return.ReturnTests.test_no_timer_route_or_remote_response) ... ok
+test_opening_wait_is_bounded_and_requires_a_laser_block (test_chess_return.ReturnTests.test_opening_wait_is_bounded_and_requires_a_laser_block) ... ok
+test_overlap_rechecks_stationary_then_fails_closed (test_chess_return.ReturnTests.test_overlap_rechecks_stationary_then_fails_closed) ... ok
+test_retrace_needs_a_clear_observed_trail (test_chess_return.ReturnTests.test_retrace_needs_a_clear_observed_trail) ... ok
+test_shared_control_profiles (test_chess_return.ReturnTests.test_shared_control_profiles) ... ok
+test_all_32_both_teams (test_chess_strategy.StrategyTests.test_all_32_both_teams) ... FAIL
+test_bridge_state_blocks_stale_motion (test_chess_strategy.StrategyTests.test_bridge_state_blocks_stale_motion) ... ok
+test_detections_letterbox_nms_and_stability (test_chess_strategy.StrategyTests.test_detections_letterbox_nms_and_stability) ... ok
+test_geometry_and_goal (test_chess_strategy.StrategyTests.test_geometry_and_goal) ... ok
+test_laser_and_localization_interlocks (test_chess_strategy.StrategyTests.test_laser_and_localization_interlocks) ... ok
+test_reacquire_and_timeout (test_chess_strategy.StrategyTests.test_reacquire_and_timeout) ... ok
+test_route_around_pile (test_chess_strategy.StrategyTests.test_route_around_pile) ... ok
+test_walls_allow_opening_and_stop_for_intruder (test_chess_strategy.StrategyTests.test_walls_allow_opening_and_stop_for_intruder) ... ok
+test_weight_team_and_alignment (test_chess_strategy.StrategyTests.test_weight_team_and_alignment) ... ok
+test_both_teams_sweep_the_original_mixed_row_using_pixels (test_chess_tactics.TacticsTests.test_both_teams_sweep_the_original_mixed_row_using_pixels) ... ERROR
+test_group_lock_tolerates_hidden_lead_without_jumping_to_a_neighbour (test_chess_tactics.TacticsTests.test_group_lock_tolerates_hidden_lead_without_jumping_to_a_neighbour) ... ERROR
+test_mixed_clear_is_local_and_requires_positive_gain (test_chess_tactics.TacticsTests.test_mixed_clear_is_local_and_requires_positive_gain) ... ERROR
+test_repeat_or_stale_frame_is_not_a_confirmation (test_chess_tactics.TacticsTests.test_repeat_or_stale_frame_is_not_a_confirmation) ... ERROR
+test_repeated_attack_needs_new_sighting_and_respects_cooldown (test_chess_tactics.TacticsTests.test_repeated_attack_needs_new_sighting_and_respects_cooldown) ... ERROR
+test_static_vehicle_does_not_trigger_repeated_long_waits (test_chess_tactics.TacticsTests.test_static_vehicle_does_not_trigger_repeated_long_waits) ... ERROR
+
+======================================================================
+ERROR: test_group_clear_and_recovery_with_mixed_row_in_opposing_goal (test_chess_race.RaceTests.test_group_clear_and_recovery_with_mixed_row_in_opposing_goal)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_race.py", line 74, in test_group_clear_and_recovery_with_mixed_row_in_opposing_goal
+    self.assertEqual(len(plan.group), 3)
+                         ^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'group'
+
+======================================================================
+ERROR: test_both_teams_sweep_the_original_mixed_row_using_pixels (test_chess_tactics.TacticsTests.test_both_teams_sweep_the_original_mixed_row_using_pixels)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+ERROR: test_group_lock_tolerates_hidden_lead_without_jumping_to_a_neighbour (test_chess_tactics.TacticsTests.test_group_lock_tolerates_hidden_lead_without_jumping_to_a_neighbour)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+ERROR: test_mixed_clear_is_local_and_requires_positive_gain (test_chess_tactics.TacticsTests.test_mixed_clear_is_local_and_requires_positive_gain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+ERROR: test_repeat_or_stale_frame_is_not_a_confirmation (test_chess_tactics.TacticsTests.test_repeat_or_stale_frame_is_not_a_confirmation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+ERROR: test_repeated_attack_needs_new_sighting_and_respects_cooldown (test_chess_tactics.TacticsTests.test_repeated_attack_needs_new_sighting_and_respects_cooldown)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+ERROR: test_static_vehicle_does_not_trigger_repeated_long_waits (test_chess_tactics.TacticsTests.test_static_vehicle_does_not_trigger_repeated_long_waits)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_tactics.py", line 27, in setUp
+    self.pose = self.plan.stage+(self.plan.yaw,)
+                ^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'stage'
+
+======================================================================
+FAIL: test_dimensions_speed_and_confirmation (test_chess_race.RaceTests.test_dimensions_speed_and_confirmation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_race.py", line 27, in test_dimensions_speed_and_confirmation
+    self.assertAlmostEqual(self.cfg['bar_width'], base['bar_width']+2*.080)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0.11258 != 0.27258 within 7 places (0.15999999999999998 difference)
+
+======================================================================
+FAIL: test_two_extensions_actually_push_four_discs (test_chess_race.RaceTests.test_two_extensions_actually_push_four_discs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_race.py", line 48, in test_two_extensions_actually_push_four_discs
+    self.assertEqual(len(plan.group), 4)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 4
+
+======================================================================
+FAIL: test_all_32_both_teams (test_chess_strategy.StrategyTests.test_all_32_both_teams)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\30418\Desktop\gdsj\jetson_nano\tests\test_chess_strategy.py", line 76, in test_all_32_both_teams
+    self.assertGreater(pitch.scored(), 0)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+AssertionError: np.int64(0) not greater than 0
+
+----------------------------------------------------------------------
+Ran 79 tests in 6.746s
+
+FAILED (failures=3, errors=7)

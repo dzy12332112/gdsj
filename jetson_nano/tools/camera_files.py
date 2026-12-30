@@ -1,6 +1,5 @@
 """Windows launcher for a checked SSH connection to the existing chess installation."""
 import argparse
-from getpass import getpass
 from pathlib import Path
 import re
 import stat
@@ -8,6 +7,11 @@ import time
 import uuid
 
 import paramiko
+
+if __package__:
+    from .jetson_ssh import connect_jetson
+else:
+    from jetson_ssh import connect_jetson
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r'[0-9]{8}-[0-9]{6}-[a-f0-9]{12}-[0-9]{5,}\.avi')
@@ -97,16 +101,7 @@ def main():
     parser.add_argument('--install', action='store_true')
     args = parser.parse_args()
     with paramiko.SSHClient() as client:
-        client.load_host_keys(str(Path.home()/'.ssh'/'known_hosts'))
-        opts = dict(hostname=args.host, username='jetson', timeout=8, auth_timeout=15)
-        try:
-            client.connect(**opts)
-        except paramiko.SSHException as exc:
-            if not isinstance(exc, paramiko.AuthenticationException) and 'No authentication methods' not in str(exc):
-                raise
-            client.close()
-            client.connect(password=getpass('Jetson SSH 密码（输入不显示）: '),
-                           allow_agent=False, look_for_keys=False, **opts)
+        connect_jetson(client, args.host)
         with client.open_sftp() as sftp:
             sftp.get_channel().settimeout(30)
             if args.install:

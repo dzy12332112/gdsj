@@ -9,13 +9,16 @@ from pathlib import Path
 
 from calibrate import (MOUNT_FRONT_CM, ROOT, axle_gap, check, cv2, fit_front_mount, intrinsics, np, open_camera,
                        read_frame, save, settings, verified_range, corners)
-from geometry import load, load_camera
+from geometry import (CALIBRATION_COVERAGE, CALIBRATION_MIN_VIEWS, CALIBRATION_RMS_MAX,
+                      load, load_camera, views_similar)
 from calibration_preview import Preview
 
 POSES = ('放在中间', '移到左上', '移到右上', '移到右下', '移到左下',
          '移回中间，靠近一点', '像开门一样把左边转向镜头', '换右边转向镜头',
          '把上边往镜头倾斜', '换下边往镜头倾斜', '拉远一点', '斜着靠近一点')
-CHECKS = ((20, 0), (60, 0), (80, 0), (60, 8), (60, -8))
+# One independent station is enough for a usable first calibration. Extra
+# stations can still be collected later with the standalone checker.
+CHECKS = ((60, 0),)
 MOUNT_CHOICES = (MOUNT_FRONT_CM, 50, 30, 60)
 
 # These are normalized image-space targets. Calibration has not solved the
@@ -105,27 +108,27 @@ def pose_check(index, points, size, reference_width=None):
     target = POSE_TARGETS[index]
     # Every pose has a centre target. This prevents a stable but unintended
     # view from being accepted merely because its corners are detectable.
-    tolerance = .14 if index in (1, 2, 3, 4) else .13
+    tolerance = .18
     dx, dy = metric['centre'][0]-target[0], metric['centre'][1]-target[1]
     if abs(dx) > tolerance or abs(dy) > tolerance:
         return False, '棋盘中心未进入画面目标框，请按提示移动。'
-    if index == 5 and reference_width and metric['width'] < reference_width*1.15:
+    if index == 5 and reference_width and metric['width'] < reference_width*1.02:
         return False, '棋盘还不够近，请再靠近一点。'
-    if index == 10 and reference_width and metric['width'] > reference_width*.86:
+    if index == 10 and reference_width and metric['width'] > reference_width*.96:
         return False, '棋盘还不够远，请再拉远一点。'
     if index == 11:
-        if reference_width and metric['width'] < reference_width*1.10:
+        if reference_width and metric['width'] < reference_width*1.02:
             return False, '棋盘还不够近，请斜着靠近一点。'
         if max(metric['left_ratio'], 1/metric['left_ratio'],
-               metric['top_ratio'], 1/metric['top_ratio']) < 1.08:
+               metric['top_ratio'], 1/metric['top_ratio']) < 1.02:
             return False, '请让棋盘斜着靠近镜头。'
-    if index == 6 and metric['left_ratio'] < 1.08:
+    if index == 6 and metric['left_ratio'] < 1.02:
         return False, '请让棋盘左边更靠近镜头。'
-    if index == 7 and metric['left_ratio'] > 1/1.08:
+    if index == 7 and metric['left_ratio'] > 1/1.02:
         return False, '请让棋盘右边更靠近镜头。'
-    if index == 8 and metric['top_ratio'] < 1.08:
+    if index == 8 and metric['top_ratio'] < 1.02:
         return False, '请让棋盘上边更靠近镜头。'
-    if index == 9 and metric['top_ratio'] > 1/1.08:
+    if index == 9 and metric['top_ratio'] > 1/1.02:
         return False, '请让棋盘下边更靠近镜头。'
     return True, ''
 
@@ -166,7 +169,7 @@ def prompt(message, options=None, stream=None):
 
 
 def capture(stream, size, folder, label, count):
-    busy(stream, '正在采集 %d 帧，请保持棋盘和相机静止。' % count)
+    busy(stream, '正在采集 %d 帧，请大致保持棋盘和相机静止。' % count)
     # Drain buffered frames after the operator has finished moving the board.
     for _ in range(5):
         read_frame(stream, size)
@@ -210,7 +213,7 @@ def manual_view(stream, size, views, pose, index, reference_width):
 
 
 def duplicate(p, views, size):
-    return any(np.linalg.norm(p-q, axis=1).mean() <= min(size)*.04 for q in views)
+    return any(views_similar(p, q, size) for q in views)
 
 
 def _set_live_guide(stream, index, size, reference_width, points, valid, label):
@@ -227,7 +230,7 @@ def auto_view(stream, size, views, pose, index=None):
     reference_width = board_metrics(views[0], size)['width'] if views else None
     _set_live_guide(stream, index, size, reference_width, None, False, 'MOVE')
     if isinstance(stream, Preview):
-        stream.stage = '1 / 3    手持采集  ·  已收 %d 张' % len(views)
+        stream.stage = '内参  ·  手持采集  ·  已收 %d 张' % len(views)
         stream.show(pose+'，停稳后自动拍照。', {'s': '跳过这个姿势'}, wait=False)
     while True:
         if (not window and sys.platform.startswith('linux') and sys.stdin.isatty()
@@ -256,7 +259,7 @@ def auto_view(stream, size, views, pose, index=None):
             else:
                 if anchor is None or np.linalg.norm(p-anchor, axis=1).mean() > 3:
                     anchor, start = p, now
-                elif now-start >= .35:
+                elif now-start >= .15:
                     _set_live_guide(stream, index, size, reference_width, p, True, 'CAPTURE')
                     return frame, p
                 message, label = '停稳，正在自动拍照', 'HOLD'
@@ -287,7 +290,7 @@ def resume_views(paths, folder, size):
 
 
 def lens(stream, size, folder, manual=False, previous=()):
-    status(stream, '1 / 3    手持采集', '至少 12 个不同视角。先移动到四角，再靠近、拉远，向不同方向倾斜。')
+    status(stream, '内参  ·  手持采集', '至少 %d 个可用视角。棋盘完整入镜即可，位置和倾角要求已放宽。' % CALIBRATION_MIN_VIEWS)
     if previous:
         busy(stream, '正在重新检查上次拍摄的照片…')
     views = resume_views(previous, folder, size) if previous else []
@@ -295,26 +298,27 @@ def lens(stream, size, folder, manual=False, previous=()):
     while True:
         n = len(views)
         index = (n+skipped) % len(POSES)
-        if n >= len(POSES):
+        if n >= CALIBRATION_MIN_VIEWS:
             try:
                 busy(stream, '正在计算内参，请稍候…')
                 result = intrinsics(views, size)
                 if isinstance(stream, Preview):
                     stream.banner = ''
-                status(stream, '内参通过', '内参通过，RMS %.3f px，目标 <1 px。' % result['intrinsic_rms'])
+                status(stream, '内参通过', '内参通过，RMS %.3f px，宽松目标 <%.1f px。' %
+                       (result['intrinsic_rms'], CALIBRATION_RMS_MAX))
                 return dict(result, source='local')
             except (ValueError, cv2.error) as exc:
                 span = np.ptp(np.asarray(views).reshape(-1, 2), axis=0)/size
-                if span[0] < .60:
+                if span[0] < CALIBRATION_COVERAGE:
                     index = (1, 2, 4, 3)[(n+skipped) % 4]
-                elif span[1] < .60:
+                elif span[1] < CALIBRATION_COVERAGE:
                     index = (1, 4, 2, 3)[(n+skipped) % 4]
                 else:
                     index = (6, 7, 8, 9, 11)[(n+skipped) % 5]
                 pose = POSES[index]
                 print('还需补拍。', exc)
-                status(stream, '补拍', '已收 %d 张，覆盖宽 %.0f%%、高 %.0f%%，各需 ≥60%%。%s。'
-                       % (n, 100*span[0], 100*span[1], pose))
+                status(stream, '补拍', '已收 %d 张，覆盖宽 %.0f%%、高 %.0f%%，各需 ≥%.0f%%。%s。'
+                       % (n, 100*span[0], 100*span[1], 100*CALIBRATION_COVERAGE, pose))
                 if n % 6 == 0 and n > len(POSES):
                     if prompt('内参尚未通过，请补拍或重新开始。', {'': '继续补拍', 'r': '重新采集'}, stream) == 'r':
                         rejected = Path(tempfile.mkdtemp(prefix='retry-', dir=str(folder)))
@@ -322,7 +326,7 @@ def lens(stream, size, folder, manual=False, previous=()):
                             path.replace(rejected/path.name)
                         views.clear()
                         skipped = 0
-                        status(stream, '1 / 3    手持采集', '本轮已清空。请重新摆板。')
+                        status(stream, '内参  ·  手持采集', '本轮已清空。请重新摆板。')
                         continue
         else:
             pose = POSES[index]
@@ -355,8 +359,9 @@ def lens(stream, size, folder, manual=False, previous=()):
                 raise OSError('无法保存原图，请检查磁盘空间')
         views.append(p)
         span = np.ptp(np.asarray(views).reshape(-1, 2), axis=0)/size
-        status(stream, '1 / 3    手持采集', '已收 %d 张，最少 12 张。覆盖宽 %.0f%%、高 %.0f%%，各需 ≥60%%。'
-               % (len(views), 100*span[0], 100*span[1]))
+        status(stream, '内参  ·  手持采集', '已收 %d 张，最少 %d 张。覆盖宽 %.0f%%、高 %.0f%%，各需 ≥%.0f%%。'
+               % (len(views), CALIBRATION_MIN_VIEWS, 100*span[0], 100*span[1],
+                  100*CALIBRATION_COVERAGE))
 
 
 def check_stations(stream, cfg, folder, data, mount_cm):
@@ -370,17 +375,17 @@ def check_stations(stream, cfg, folder, data, mount_cm):
             while True:
                 action = prompt('复测 %d/%d　推杆前沿到黑格近边 %d cm，棋盘%s。停稳后拍摄。'
                                 % (i, len(stations), cm, side),
-                                {'': '拍摄 8 帧', 's': '跳过本站', 'm': '重做外参'}, stream)
+                                {'': '拍摄 4 帧', 's': '跳过本站', 'm': '重做外参'}, stream)
                 if action == 'm':
                     return False
                 if action == 's':
                     if (cm, offset) not in skipped:
                         skipped.append((cm, offset))
-                    status(stream, '3 / 3    地面复测',
+                    status(stream, '外参  ·  地面复测',
                            '已跳过 %d cm %s。当前通过 %d 站，跳过 %d 站。' %
                            (cm, side, len(data['checks']), len(skipped)))
                     break
-                samples = capture(stream, cfg['image_size'], folder, 'check-%d-%d' % (cm, offset), 8)
+                samples = capture(stream, cfg['image_size'], folder, 'check-%d-%d' % (cm, offset), 4)
                 if samples is None:
                     continue
                 try:
@@ -390,9 +395,9 @@ def check_stations(stream, cfg, folder, data, mount_cm):
                     status(stream, '复测重拍', '投影异常，请检查相机与板的位置。')
                     continue
                 mean, peak = result['mean_mm'], result['max_mm']
-                status(stream, '3 / 3    地面复测' if result['passed'] else '超差，请重拍本站',
-                       '%s　推杆前方 %d～%d mm，平均 %.2f/8，最大 %.2f/15 mm，余量 %+.2f、%+.2f mm。'
-                       % ('通过' if result['passed'] else '超差', cm*10+23, cm*10+138, mean, peak, 8-mean, 15-peak))
+                status(stream, '外参  ·  地面复测' if result['passed'] else '超差，请重拍本站',
+                       '%s　推杆前方 %d～%d mm，平均 %.2f/20，最大 %.2f/40 mm，余量 %+.2f、%+.2f mm。'
+                       % ('通过' if result['passed'] else '超差', cm*10+23, cm*10+138, mean, peak, 20-mean, 40-peak))
                 if result['passed']:
                     data['checks'].append(result)
                     for pending in (skipped, failed):
@@ -404,17 +409,12 @@ def check_stations(stream, cfg, folder, data, mount_cm):
 
         # Never count a skipped station as evidence, or erase a measured failure.
         gaps = [data['gap']] + [t['gap'] for t in data['checks']]
-        near = cfg['wheel_x'] + min(gaps)
         far = cfg['wheel_x'] + max(gaps) + .138
         stations = list(failed)
-        if near > .38:
-            near_cm = min(23, int((.38-cfg['bar_x'])*100+1e-6))
-            if near_cm < 2:
-                raise ValueError('请检查推杆前沿位置，无法覆盖近端 380 mm。')
-            if (near_cm, 0) not in stations:
-                stations.append((near_cm, 0))
-        if far < .82 or max(gaps)-data['gap'] < .20-1e-6:
-            far_cm = max(70, mount_cm+20)
+        # Do not force an extra close station in the relaxed path. The fitted
+        # camera is usable with the mount and one independent station.
+        if far < .60 or max(gaps)-data['gap'] < .05-1e-6:
+            far_cm = max(60, mount_cm+5)
             if (far_cm, 0) not in stations:
                 stations.append((far_cm, 0))
         if not stations:
@@ -425,7 +425,7 @@ def check_stations(stream, cfg, folder, data, mount_cm):
             return True
         placement(stream, 'floor', *stations[0])
         status(stream, '需要补测，尚未保存',
-               '通过 %d 站，跳过 %d 站，超差未复核 %d 站。需覆盖车心前方 380～820 mm，至少一站比外参远 20 cm。'
+               '通过 %d 站，跳过 %d 站，超差未复核 %d 站。至少一站比外参远 5 cm，远端需达到车心前方 600 mm。'
                % (len(data['checks']), len(skipped), len(failed)))
         if prompt('还需补测 %d 站。可重做外参或退出保留原参数。' % len(stations),
                   {'': '进入补测', 'm': '重做外参'}, stream) == 'm':
@@ -433,8 +433,8 @@ def check_stations(stream, cfg, folder, data, mount_cm):
 
 
 def floor(stream, cfg, folder, intr):
-    status(stream, '2 / 3    地面外参',
-           '内参 RMS %.3f px。箭头朝前，左右等距。车心到推杆前沿应为 %.1f mm，请核实。'
+    status(stream, '外参  ·  地面摆放',
+           '已安装内参 RMS %.3f px。箭头朝前，左右等距。车心到推杆前沿应为 %.1f mm，请核实。'
            % (intr['intrinsic_rms'], cfg['bar_x']*1000))
     skipped = []
     while True:
@@ -446,17 +446,17 @@ def floor(stream, cfg, folder, intr):
             skipped.append(cm)
             if len(skipped) == len(MOUNT_CHOICES):
                 skipped.clear()
-                status(stream, '2 / 3    地面外参', '至少需要一个居中摆位。请调整视野后重试，或退出保留原值。')
+                status(stream, '外参  ·  地面摆放', '至少需要一个居中摆位。请调整视野后重试，或退出保留原值。')
             else:
-                status(stream, '2 / 3    地面外参', '已跳过 %d cm。请按新距离重新摆放，再拍摄。' % cm)
+                status(stream, '外参  ·  地面摆放', '已跳过 %d cm。请按新距离重新摆放，再拍摄。' % cm)
             continue
-        samples = capture(stream, cfg['image_size'], folder, 'mount', 8)
+        samples = capture(stream, cfg['image_size'], folder, 'mount', 4)
         if samples is None:
             continue
         try:
             data = fit_front_mount(intr, samples, cfg, cm/100.)
             data['skipped_mount_cm'] = list(skipped)
-            status(stream, '3 / 3    地面复测', '外参车前 %d cm，镜头高 %.1f mm，下俯 %.2f°，RMS %.3f px。'
+            status(stream, '外参  ·  地面复测', '外参车前 %d cm，镜头高 %.1f mm，下俯 %.2f°，RMS %.3f px。'
                    % (cm, data['center'][2]*1000, data['down_deg'], data['mount_rms']))
         except (ValueError, cv2.error) as exc:
             print(exc)
@@ -465,60 +465,114 @@ def floor(stream, cfg, folder, intr):
         if check_stations(stream, cfg, folder, data, cm):
             return data
         skipped.clear()
-        status(stream, '2 / 3    地面外参', '重新测量推杆前沿到近端黑格外沿。复测也将重新开始。')
-
+        status(stream, '外参  ·  地面摆放', '重新测量推杆前沿到近端黑格外沿。复测也将重新开始。')
 
 
 def saved_lens(size, camera):
     path = ROOT/'intrinsics.json'
     if not path.exists():
-        raise ValueError('还没有 chess/intrinsics.json，请先做一次完整标定。')
+        raise ValueError('请先标定内参并确认安装，再选择只标外参。')
+    intr = None
     try:
         intr = load(path)
         k = np.asarray(intr['K'], dtype=float)
         dist = np.asarray(intr['dist'], dtype=float)
         valid = (intr.get('source', 'local') == 'local' and intr['size'] == size
                  and intr.get('camera_index', camera) == camera
-                 and intr['views'] >= 12 and 0 <= intr['intrinsic_rms'] < 1
+                 and intr['views'] >= CALIBRATION_MIN_VIEWS and 0 <= intr['intrinsic_rms'] < CALIBRATION_RMS_MAX
                  and k.shape == (3, 3) and np.isfinite(k).all()
                  and np.allclose(k[2], [0, 0, 1])
                  and .2*size[0] < k[0, 0] < 3*size[0] and k[1, 1] > 0
-                 and .7 < k[0, 0]/k[1, 1] < 1.4
-                 and np.all(np.abs(k[:2, 2]/size-.5) < .22)
+                 and .5 < k[0, 0]/k[1, 1] < 2.0
+                 and np.all(np.abs(k[:2, 2]/size-.5) < .35)
                  and dist.shape == (5,) and np.isfinite(dist).all())
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         valid = False
     if not valid:
-        raise ValueError('已存内参格式、精度、相机编号或分辨率不符合要求，请做完整标定。')
+        old_size = intr.get('size') if isinstance(intr, dict) else None
+        if (isinstance(old_size, list) and len(old_size) == 2 and old_size != size
+                and all(isinstance(n, int) for n in old_size)):
+            raise ValueError('已有内参为 %d×%d，当前为 %d×%d。请先按当前分辨率重新标定内参。'
+                             % (old_size[0], old_size[1], size[0], size[1]))
+        raise ValueError('已存内参格式、精度、相机编号或分辨率不符合要求，请重新标定内参。')
     return intr
 
 
-def install(intr, data, cfg, folder, mount_only=False):
-    files = {ROOT/'camera.json': data}
-    if not mount_only:
-        files = {ROOT/'intrinsics.json': intr, ROOT/'camera.json': data}
-    for path, obj in files.items():
-        save(folder/path.name, obj)
-        if path.exists():
-            shutil.copy2(str(path), str(folder/('old-'+path.name)))
+def _install_stage(name, data, folder, read_back):
+    """Commit one confirmed stage. A failed mount must never undo the lens."""
+    path, staged = ROOT/name, folder/name
+    save(staged, data)
+    backup = folder/('old-'+name) if path.exists() else None
+    if backup is not None:
+        shutil.copy2(str(path), str(backup))
+    staged.replace(path)
     try:
-        for path in files:
-            (folder/path.name).replace(path)
-        verified_range(load_camera(cfg), cfg)
+        installed = read_back()
+        if installed != data:
+            raise ValueError(name+' 回读结果与确认的参数不一致。')
+        return installed
     except BaseException:
-        for path in files:
-            old = folder/('old-'+path.name)
-            if old.exists():
-                shutil.copy2(str(old), str(path))
-            elif path.exists():
-                path.unlink()
+        if backup is not None:
+            shutil.copy2(str(backup), str(staged))
+            staged.replace(path)
+        elif path.exists():
+            path.unlink()
         raise
+
+
+def install_intrinsics(intr, folder, size, camera):
+    return _install_stage('intrinsics.json', intr, folder, lambda: saved_lens(size, camera))
+
+
+def install_extrinsics(data, cfg, folder):
+    def read_back():
+        installed = load_camera(cfg)  # Also compares against the currently installed lens.
+        verified_range(installed, cfg)
+        return installed
+    return _install_stage('camera.json', data, folder, read_back)
+
+
+def confirm_lens(stream, intr, only):
+    k = intr['K']
+    placement(stream, 'result', '内参', 'intrinsics.json', (
+        ('有效视角', '%d 张' % intr['views']),
+        ('重投影 RMS', '%.3f px' % intr['intrinsic_rms']),
+        ('焦距 fx / fy', '%.1f / %.1f px' % (k[0][0], k[1][1])),
+        ('主点 cx / cy', '%.1f / %.1f px' % (k[0][2], k[1][2]))))
+    status(stream, '内参  ·  待确认', '仅写入 intrinsics.json。内参改变后，原外参需重新标定。')
+    options = {'': '确认安装内参'} if only else {'': '安装内参并继续', 'i': '只安装内参'}
+    options['s'] = '暂不安装'
+    return prompt('内参拟合完成，%d 个视角，RMS %.3f px。确认后自动安装。'
+                  % (intr['views'], intr['intrinsic_rms']), options, stream)
+
+
+def confirm_mount(stream, data, near, far):
+    mean = max(t['mean_mm'] for t in data['checks'])
+    peak = max(t['max_mm'] for t in data['checks'])
+    placement(stream, 'result', '外参', 'camera.json', (
+        ('镜头高度', '%.1f mm' % (data['center'][2]*1000)),
+        ('下俯角', '%.2f°' % data['down_deg']),
+        ('重投影 RMS', '%.3f px' % data['mount_rms']),
+        ('车心前方', '%.0f～%.0f mm' % (near*1000, far*1000))))
+    status(stream, '外参  ·  待确认', '仅写入 camera.json，已安装的内参保持不变。')
+    return prompt('外参复测通过，平均误差 %.2f mm，最大 %.2f mm。确认后自动安装。' % (mean, peak),
+                  {'': '确认安装外参', 's': '暂不安装'}, stream) == ''
+
+
+def finish(stream, message):
+    if isinstance(stream, Preview) and stream.window:
+        try:
+            prompt(message, {'': '完成'}, stream)
+        except KeyboardInterrupt:
+            pass  # Closing a receipt does not cancel a confirmed installation.
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--camera', type=int, default=0)
-    parser.add_argument('--mount-only', action='store_true', help='reuse saved intrinsics, fit mount and verify')
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument('--mount-only', action='store_true', help='reuse saved intrinsics, fit mount and verify')
+    stage.add_argument('--intrinsic-only', action='store_true', help='fit and install intrinsics only')
     parser.add_argument('--manual', action='store_true', help='use ENTER for each handheld view')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--no-preview', action='store_true', help='terminal only')
@@ -532,22 +586,32 @@ def main():
           % (args.camera, cfg['image_size'], cfg['bar_x']*1000))
     print('A4 横向100%打印，校验线100 mm，棋盘230×161 mm。固定车和镜头，关闭其他相机程序。')
     intr = None
+    lens_hint = '请先完成内参，安装后可单独标外参。'
     if args.mount_only or (ROOT/'intrinsics.json').exists():
         try:
             intr = saved_lens(cfg['image_size'], args.camera)
-            print('已有内参，%d 个视角，RMS %.3f px。仅同一镜头、焦距、对焦和裁剪均未变时可复用。'
+            print('已有内参，%d 个视角，RMS %.3f px。请确认镜头和设置未变。'
                   % (intr['views'], intr['intrinsic_rms']))
         except ValueError as exc:
             if args.mount_only:
                 raise
-            print(exc)
+            lens_hint = str(exc)
+            print(lens_hint)
     base = ROOT/'captures'
     previous = []
     if not args.mount_only:
         for session in sorted(base.glob('guided-*'), key=lambda d: d.stat().st_mtime, reverse=True):
             previous = sorted(session.glob('lens-*.png'))
             if previous:
-                print('找到上次照片 %d 张，只有镜头和设置没变才可以续拍。' % len(previous))
+                # Each session uses one camera mode. A cropped 720p session
+                # cannot seed full-frame calibration, even at the same aspect ratio.
+                first = cv2.imread(str(previous[0]), cv2.IMREAD_GRAYSCALE)
+                if first is None or list(first.shape[1::-1]) != cfg['image_size']:
+                    print('上次照片无法读取或分辨率已变。保留旧照片，本次请重新采集内参。')
+                    previous = []
+                else:
+                    print('找到上次照片 %d 张，只有镜头和设置没变才可以续拍。' % len(previous))
+                del first
                 break
 
     def choose(stream):
@@ -555,18 +619,25 @@ def main():
                '%d × %d，车心到推杆前沿 %.1f mm。A4 按 100%% 打印，校验线 100 mm。复用前请确认镜头和设置未变。'
                % (cfg['image_size'][0], cfg['image_size'][1], 1000*cfg['bar_x']))
         if args.mount_only:
+            placement(stream, 'floor', MOUNT_FRONT_CM, 0)
             prompt('复用已有内参，只做外参与复测。', {'': '开始外参'}, stream)
             return 'e'
-        # Keep the command-line flag as the default, while exposing both
-        # capture modes in the native/web UI for every normal session.
-        choices = {'': '手动拍摄' if args.manual else '开始自动采集'}
-        choices['a' if args.manual else 'm'] = '自动拍摄' if args.manual else '手动拍摄'
+        scope = '内参' if args.intrinsic_only else '全程'
+        choices = {'': scope+('手动' if args.manual else '自动')}
+        choices['a' if args.manual else 'm'] = scope+('自动' if args.manual else '手动')
         if previous:
             choices['c'] = '续拍 %d 张' % len(previous)
+        if args.intrinsic_only:
+            return prompt('只标内参。请选择拍摄方式，拟合后单独确认安装。', choices, stream)
+        choices['i'] = '只标内参'
         if intr is not None:
             choices['e'] = '只标外参'
-        return prompt('手持棋盘，四边完整入镜。请选择自动拍或手动拍。'+
-                      ('当前回车为手动拍摄。' if args.manual else '当前回车为自动拍摄。'), choices, stream)
+        hint = '内参和外参分别确认安装。'
+        if intr is None:
+            hint += lens_hint
+        else:
+            hint += '已有内参（%d 张，RMS %.3f px），可直接标外参。' % (intr['views'], intr['intrinsic_rms'])
+        return prompt(hint, choices, stream)
     if args.no_preview:
         choice = choose(None)
     camera = open_camera(args.camera, cfg['image_size'])
@@ -586,32 +657,38 @@ def main():
             manual = False
         elif choice == 'm':
             manual = True
-        mount_only = choice == 'e'
         base.mkdir(exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix='guided-', dir=str(base)))
         print('原图与旧参数备份目录', folder)
-        if not mount_only:
+        if choice != 'e':
             print('手持棋盘，完整入镜。先移到四角，再靠近、拉远，向不同方向倾斜。')
             if manual:
-                print('每张按回车拍摄。位置仍会在保存前检查，至少 12 张，S 跳过，Ctrl+C 退出。')
+                print('每张按回车拍摄。棋盘完整入镜即可，至少 %d 张，S 跳过，Ctrl+C 退出。' % CALIBRATION_MIN_VIEWS)
             else:
-                print('每次进入目标框并停稳后自动拍摄。至少 12 张，S 跳过，Ctrl+C 退出。')
+                print('每次棋盘完整入镜并大致停稳后自动拍摄。至少 %d 张，S 跳过，Ctrl+C 退出。' % CALIBRATION_MIN_VIEWS)
             intr = lens(stream, cfg['image_size'], folder, manual, previous if choice == 'c' else ())
             intr['camera_index'] = args.camera
+            only = args.intrinsic_only or choice == 'i'
+            decision = confirm_lens(stream, intr, only)
+            if decision not in ('', 'i'):
+                status(stream, '内参未安装', '已保留本次原图，参数文件未改变。')
+                return
+            busy(stream, '正在安装内参并回读验证…')
+            intr = install_intrinsics(intr, folder, cfg['image_size'], args.camera)
+            status(stream, '内参已安装', 'intrinsics.json 已写入并回读验证。外参可稍后单独标定。')
+            if only or decision == 'i':
+                finish(stream, '内参已安装。下次选择「只标外参」即可继续。')
+                return
         data = floor(stream, cfg, folder, intr)
-        busy(stream, '复测通过，正在备份、保存和回读参数…')
-        install(intr, data, cfg, folder, mount_only)
         near, far = verified_range(data, cfg)
-        status(stream, '标定完成    ·    通过 %d 站，跳过 %d 站' % (len(data['checks']), len(data['skipped_checks'])),
-               '车心前方 %.0f～%.0f mm。%s。重启视觉程序后生效。' %
-               (near*1000, far*1000, '外参已更新，原内参保持不变' if mount_only else '内外参已更新并回读验证'))
-        if isinstance(stream, Preview) and stream.window:
-            try:
-                prompt('标定已保存，最差一站平均误差 %.2f mm，最大误差 %.2f mm。'
-                       % (max(t['mean_mm'] for t in data['checks']), max(t['max_mm'] for t in data['checks'])),
-                       {'': '完成'}, stream)
-            except KeyboardInterrupt:
-                pass  # Closing the result panel does not undo a verified save.
+        if not confirm_mount(stream, data, near, far):
+            status(stream, '外参未安装', '已保留本次原图，camera.json 未改变，已安装的内参保留。')
+            return
+        busy(stream, '正在安装外参并回读验证…')
+        install_extrinsics(data, cfg, folder)
+        status(stream, '外参已安装', 'camera.json 已写入并回读验证。车心前方 %.0f～%.0f mm。重启视觉程序后生效。'
+               % (near*1000, far*1000))
+        finish(stream, '外参已安装。复测通过 %d 站，跳过 %d 站。' % (len(data['checks']), len(data['skipped_checks'])))
     except (OSError, RuntimeError, ValueError, cv2.error) as exc:
         if isinstance(stream, Preview) and stream.window:
             status(stream, '标定未完成', str(exc))

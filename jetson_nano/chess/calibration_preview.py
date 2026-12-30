@@ -11,14 +11,19 @@ from urllib.parse import quote
 
 import cv2
 import numpy as np
+from calibrate import read_frame
 from calibration_diagram import draw_placement
 
 
 class CalibrationPanel:
     """Tk runs in the display process so taking photos never blocks its event loop."""
-    def __init__(self, root, reply, cancel):
+    def __init__(self, root, reply, cancel, original=None):
         import tkinter as tk
         self.root, self.reply = root, reply
+        self.original = original if original is not None else threading.Event()
+        # Leave space for the placement diagram, controls and window chrome.
+        self.view_width = max(1, root.winfo_screenwidth()-390)
+        self.view_height = max(1, root.winfo_screenheight()-310)
         self.options = ()
         self.serial = -1
         self.last_submit = -1.
@@ -34,6 +39,11 @@ class CalibrationPanel:
         header.pack(fill='x', padx=18, pady=(12, 10))
         tk.Label(header, text='摄像头标定', bg='#101b26', fg='white',
                  font=(self.face, -20, 'bold')).pack(side='left')
+        self.toggle = tk.Button(header, text='查看原图', command=self.toggle_original,
+                                bg='#253b4d', fg='white', font=(self.face, -14), takefocus=0)
+        self.toggle.pack(side='left', padx=16)
+        self.resolution = tk.Label(header, bg='#101b26', fg='#adc6d6', font=(self.face, -14))
+        self.resolution.pack(side='left')
         self.stage = tk.Label(header, fg='#71dfc6', bg='#101b26', font=(self.face, -16))
         self.stage.pack(side='right')
         content = tk.Frame(root, bg='#101b26')
@@ -112,33 +122,47 @@ class CalibrationPanel:
                              bg='#101b26', font=(self.face, -14))
             label.pack(side='left', fill='y')
             self.buttons.append(label)
-        elif 's' in options:
+        elif 's' in options and diagram and diagram[0] == 'hand':
             label = tk.Label(self.actions, text='手动模式：橙框与绿框重合后按拍摄', fg='#71dfc6',
                              bg='#101b26', font=(self.face, -14))
             label.pack(side='left', fill='y')
             self.buttons.append(label)
 
+    def toggle_original(self):
+        if self.original.is_set():
+            self.original.clear()
+            self.toggle.configure(text='查看原图')
+        else:
+            self.original.set()
+            self.toggle.configure(text='显示辅助线')
+
     def draw(self, frame):
         import tkinter as tk
+        h, w = frame.shape[:2]
+        if not hasattr(self.view, 'image'):
+            self.resolution.configure(text='%d × %d' % (w, h))
+        scale = min(self.view_width/w, self.view_height/h)
+        if scale < 1:
+            frame = cv2.resize(frame, (max(1, round(w*scale)), max(1, round(h*scale))))
         image = tk.PhotoImage(data=cv2.imencode('.ppm', frame)[1].tobytes(), format='PPM')
         self.view.configure(image=image)
         self.view.image = image
 
 
-def display_frames(frames, channel, ready, stop):
+def display_frames(frames, channel, ready, stop, original):
     try:
         import tkinter as tk
         root = tk.Tk()
-        panel = CalibrationPanel(root, channel.send, stop.set)
+        panel = CalibrationPanel(root, channel.send, stop.set, original)
         while not stop.is_set():
             root.update()
             while channel.poll():
                 panel.show(*channel.recv())
             try:
-                stamp, frame = frames.get(timeout=.03)
+                stamp, raw, frame = frames.get(timeout=.03)
             except queue.Empty:
                 continue
-            if time.monotonic() - stamp > 1:
+            if time.monotonic() - stamp > 1 or raw != original.is_set():
                 continue
             panel.draw(frame)
             root.update_idletasks()
@@ -166,8 +190,9 @@ class Window:
         self.serial = 0
         self.live_pose = None
         self.ready, self.stop = ctx.Event(), ctx.Event()
+        self.original = ctx.Event()
         self.process = ctx.Process(target=display_frames,
-                                   args=(self.frames, child, self.ready, self.stop), daemon=True)
+                                   args=(self.frames, child, self.ready, self.stop, self.original), daemon=True)
         self.process.start()
         child.close()
         self.sender = threading.Thread(target=self.send, args=(preview,), daemon=True)
@@ -176,8 +201,9 @@ class Window:
     def send(self, preview):
         while not self.stop.wait(.08) and self.process.is_alive():
             try:
-                frame = preview.frame(640)
-                self.frames.put_nowait((time.monotonic(), frame))
+                raw = self.original.is_set()
+                frame = preview.frame(original=raw)
+                self.frames.put_nowait((time.monotonic(), raw, frame))
             except queue.Full:
                 pass
             except (ValueError, cv2.error):
@@ -244,27 +270,38 @@ PAGE = """<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Jetson 相机标定</title>
 <style>
-body{background:#10171e;color:#edf3f7;font:17px system-ui;margin:3vh auto;width:min(94vw,1100px)}
-header{display:flex;align-items:center;justify-content:space-between}
+body{background:#10171e;color:#edf3f7;font:17px system-ui;margin:2vh auto;width:min(96vw,1920px)}
+header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+button,a{font:inherit;color:#63ddc4}button{cursor:pointer;background:#1c3142;border:0;padding:8px 16px}
 b{color:#63ddc4}h2{font-size:21px}img{display:block;width:100%;max-height:70vh;object-fit:contain;background:#070c10}
 p{line-height:1.6}footer{color:#a4b7c5;font-size:15px}
 </style>
-<header><h2>Jetson · 摄像头标定</h2><b id="status">正在连接</b></header>
+<header><h2>Jetson · 摄像头标定</h2><button id="toggle">查看原图</button>
+<a href="raw.png" download="jetson.png">保存全幅 PNG</a><b id="status">正在连接</b></header>
 <img id="view" alt="等待相机画面"><p id="hint">请查看标定终端</p>
 <footer>手持时把棋盘中心移入画面目标框并停稳，位置不符不会拍照。地面阶段在 Jetson 终端按回车。辅助线不会保存。</footer>
 <script>
 const view=document.querySelector('#view'), state=document.querySelector('#status');
-let last=0;
+const toggle=document.querySelector('#toggle');
+let last=0, original=false;
+toggle.onclick=()=>{
+ original=!original;
+ toggle.textContent=original?'显示辅助线':'查看原图';
+};
+view.onload=()=>{
+ last=Date.now();state.textContent='实时预览 · '+view.naturalWidth+' × '+view.naturalHeight;view.style.opacity=1;
+};
 async function refresh(){
  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),3500);
+ const raw=original;
  try{
-  const r=await fetch('frame.jpg',{cache:'no-store',signal:controller.signal});
+  const r=await fetch(raw?'raw.jpg':'frame.jpg',{cache:'no-store',signal:controller.signal});
   if(!r.ok)throw Error();
   const blob=await r.blob(), previous=view.src;
+  if(raw!==original)return;
   view.src=URL.createObjectURL(blob);
   if(previous)URL.revokeObjectURL(previous);
   document.querySelector('#hint').textContent=decodeURIComponent(r.headers.get('X-Hint'));
-  last=Date.now();state.textContent='实时预览';view.style.opacity=1;
  }catch(e){state.textContent='连接中断或标定已结束';view.style.opacity=.35}
  finally{clearTimeout(timer);setTimeout(refresh,90)}
 }
@@ -283,9 +320,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == preview.path:
             mime, body = 'text/html; charset=utf-8', PAGE
-        elif self.path == preview.path+'frame.jpg':
+        elif self.path in (preview.path+'frame.jpg', preview.path+'raw.jpg', preview.path+'raw.png'):
             try:
-                mime, body = 'image/jpeg', preview.jpeg()
+                if self.path.endswith('raw.png'):
+                    mime, body = 'image/png', preview.png()
+                else:
+                    mime, body = 'image/jpeg', preview.jpeg(original=self.path.endswith('raw.jpg'))
             except (ValueError, cv2.error):
                 return self.send_error(503)
         else:
@@ -398,29 +438,31 @@ class Preview:
             cv2.line(frame, a, b, color, 2, cv2.LINE_AA)
             distance += dash+gap
 
-    def frame(self, width):
-        ok, raw = self.read()
-        if not ok or list(raw.shape[1::-1]) != list(self.size):
-            raise ValueError('Camera unavailable')
-        w = min(width, self.size[0])
-        h = round(w*self.size[1]/self.size[0])
-        frame = cv2.resize(raw, (w, h))
+    def frame(self, *, original=False):
+        raw = read_frame(self, self.size)
+        if original:
+            return raw
+        # The recorder owns a reference to raw. Only annotate the display copy.
+        frame = raw.copy()
+        w, h = self.size
         with self.lock:
             guide_shape = self.guide_shape
             guide_points = self.guide_points
             live_points = self._live_points
             detect_at = self._detect_at
-            guide_ok = self.guide_ok
             guide_label = self.guide_label
         now = time.monotonic()
         if guide_shape is not None and guide_points is None:
             if now - detect_at >= .12:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                # Limit only the fast, advisory corner search. Photos, fitting
+                # and both video feeds retain every pixel of the USB image.
+                sample = raw if w <= 960 else cv2.resize(raw, (960, round(h*960/w)))
+                gray = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)
                 found, points = cv2.findChessboardCorners(gray, (9, 6),
                                                           cv2.CALIB_CB_FAST_CHECK)
                 detected = None
                 if found:
-                    scale = np.asarray((self.size[0]/float(w), self.size[1]/float(h)))
+                    scale = np.asarray((w/gray.shape[1], h/gray.shape[0]))
                     detected = (points.reshape(-1, 2)*scale).tolist()
                 with self.lock:
                     self._detect_at = now
@@ -445,8 +487,7 @@ class Preview:
             cv2.line(frame, (centre[0], centre[1]-12),
                      (centre[0], centre[1]+12), target_color, 1, cv2.LINE_AA)
             if guide_points:
-                points = [(round(p[0]*w/self.size[0]), round(p[1]*h/self.size[1]))
-                          for p in guide_points]
+                points = [(round(p[0]), round(p[1])) for p in guide_points]
                 outline = np.asarray([points[0], points[8], points[-1], points[-9]], dtype='int32')
                 found_color = (75, 220, 110)
                 cv2.polylines(frame, [outline], True, found_color, 2, cv2.LINE_AA)
@@ -465,11 +506,17 @@ class Preview:
             cv2.putText(frame, banner, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, .55, color, 1, cv2.LINE_AA)
         return frame
 
-    def jpeg(self):
-        frame = self.frame(960)
-        ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    def jpeg(self, original=False):
+        frame = self.frame(original=original)
+        ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
         if not ok:
             raise ValueError('JPEG encoding failed')
+        return buf.tobytes()
+
+    def png(self):
+        ok, buf = cv2.imencode('.png', self.frame(original=True))
+        if not ok:
+            raise ValueError('PNG encoding failed')
         return buf.tobytes()
 
     def close(self):
