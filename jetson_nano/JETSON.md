@@ -7,6 +7,10 @@
 
 日志中 `input_state.bridged=true` 表示本次使用了补发。收到下一次真实同向输入后可再次补发。累计次数见 `input_state.bridges`，因超时从运动切换到零速的累计次数见 `input_state.timeout_stops`。下位机版本及复测见 [长按掉速记录](calibration/forward_2048.md)。
 
+## 光电象棋
+
+相机标定、棋子测距、红白阵营入口和仿真回放见 [推棋操作说明](chess/README.md)。从 [A4 标定板](chess/output/pdf/board_A4.pdf) 开始。交互终端运行 `bash chess/red.sh` 或 `bash chess/white.sh` 会自动启动定位，检查通过后按加宽杆配置直接发车，无需确认。离线仿真须加 `--sim`，一键只读检查加 `--launch --check`。实车联调使用配套赛场地图与 amcl 模式，勿同时启动导航或遥控。
+
 ## 工作空间和文件位置
 
 Jetson 使用 ROS 1 Catkin 工作空间 `~/omni`。Windows 仓库中的 `jetson_nano` 对应这个目录。常用入口保留在工作空间根目录，`~/map.sh`、`~/nav.sh`、`~/sweep.sh` 指向相应入口。默认使用当前工程的 `devel/setup.bash`，切换旧终端时先 `unset OMNI_WS`。单独指定 `OMNI_WS` 时，安装脚本会在指定工作空间的 src 下建立三个包的软链接。

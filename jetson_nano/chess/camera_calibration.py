@@ -1,0 +1,635 @@
+"""Interactive USB camera calibration on the Jetson. No ROS or drive access."""
+import argparse
+import select
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from calibrate import (MOUNT_FRONT_CM, ROOT, axle_gap, check, cv2, fit_front_mount, intrinsics, np, open_camera,
+                       read_frame, save, settings, verified_range, corners)
+from geometry import load, load_camera
+from calibration_preview import Preview
+
+POSES = ('放在中间', '移到左上', '移到右上', '移到右下', '移到左下',
+         '移回中间，靠近一点', '像开门一样把左边转向镜头', '换右边转向镜头',
+         '把上边往镜头倾斜', '换下边往镜头倾斜', '拉远一点', '斜着靠近一点')
+CHECKS = ((20, 0), (60, 0), (80, 0), (60, 8), (60, -8))
+MOUNT_CHOICES = (MOUNT_FRONT_CM, 50, 30, 60)
+
+# These are normalized image-space targets. Calibration has not solved the
+# camera pose yet, so the hand-held guide must use the live image itself.
+# The rectangle is a target area for the board centre, not a pixel-perfect
+# outline of the checkerboard.
+POSE_TARGETS = (
+    (.50, .50, .42, .32),  # centre
+    (.25, .25, .38, .29),  # upper left
+    (.75, .25, .38, .29),  # upper right
+    (.75, .75, .38, .29),  # lower right
+    (.25, .75, .38, .29),  # lower left
+    (.50, .50, .50, .38),  # closer
+    (.50, .50, .42, .32),  # left edge towards camera
+    (.50, .50, .42, .32),  # right edge towards camera
+    (.50, .50, .42, .32),  # top edge towards camera
+    (.50, .50, .42, .32),  # bottom edge towards camera
+    (.50, .50, .30, .23),  # farther
+    (.50, .50, .50, .38),  # diagonal closer
+)
+
+
+def board_metrics(points, size):
+    """Return normalized board centre, extent and edge-length ratios."""
+    p = np.asarray(points, dtype=float).reshape(6, 9, 2)
+    width, height = float(size[0]), float(size[1])
+    lo, hi = p.reshape(-1, 2).min(axis=0), p.reshape(-1, 2).max(axis=0)
+    centre = ((lo+hi)/2) / (width, height)
+    extent = (hi-lo) / (width, height)
+    top = np.linalg.norm(p[0, 0]-p[0, -1])
+    bottom = np.linalg.norm(p[-1, 0]-p[-1, -1])
+    left = np.linalg.norm(p[0, 0]-p[-1, 0])
+    right = np.linalg.norm(p[0, -1]-p[-1, -1])
+    return dict(centre=centre, width=float(extent[0]), height=float(extent[1]),
+                left_ratio=float(left/max(right, 1e-6)),
+                top_ratio=float(top/max(bottom, 1e-6)))
+
+
+def pose_box(index, size, reference_width=None):
+    """Return the bounding box of the checkerboard guide outline."""
+    outline = np.asarray(pose_outline(index, size, reference_width), dtype=float)
+    lo, hi = outline.min(axis=0), outline.max(axis=0)
+    return (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
+
+
+def pose_outline(index, size, reference_width=None):
+    """Return a normalized quadrilateral showing where the board should be."""
+    cx, cy, w, h = POSE_TARGETS[index]
+    if reference_width:
+        if index in (1, 2, 3, 4, 6, 7, 8, 9):
+            w = max(.28, min(.58, reference_width*1.15))
+        elif index in (5, 11):
+            w = max(.32, min(.62, reference_width*1.20))
+        elif index == 10:
+            w = max(.18, min(.34, reference_width*.82))
+    # The 9 x 6 inner-corner pattern spans 8 x 5 squares.  Convert that
+    # physical 8:5 ratio into normalized image coordinates so the overlay
+    # keeps the checkerboard shape on a 16:9 camera frame.
+    h = w * float(size[0]) / float(size[1]) / (8.0 / 5.0)
+    # Leave one square beyond the outer inner corners, plus a white margin.
+    if index in (1, 2, 3, 4):
+        factor = min(1., .34/w, .31/h)
+        w, h = w*factor, h*factor
+    tl, tr = [cx-w/2, cy-h/2], [cx+w/2, cy-h/2]
+    br, bl = [cx+w/2, cy+h/2], [cx-w/2, cy+h/2]
+    # Match the perspective cue in the placement sketch. The near edge is
+    # longer, so the target is a trapezoid for the four tilt poses.
+    if index == 6:  # left edge towards the camera
+        tl[1] -= h*.10; bl[1] += h*.10
+    elif index == 7:  # right edge towards the camera
+        tr[1] -= h*.10; br[1] += h*.10
+    elif index == 8:  # top edge towards the camera
+        tl[0] -= w*.10; tr[0] += w*.10
+    elif index == 9:  # bottom edge towards the camera
+        bl[0] -= w*.10; br[0] += w*.10
+    elif index == 11:  # diagonal approach
+        tl[0] -= w*.08; tl[1] -= h*.06
+        br[0] += w*.08; br[1] += h*.06
+    return (tl, tr, br, bl)
+
+
+def pose_check(index, points, size, reference_width=None):
+    """Check the requested hand-held position before stability is considered."""
+    if index is None or not 0 <= index < len(POSES):
+        return True, ''
+    metric = board_metrics(points, size)
+    target = POSE_TARGETS[index]
+    # Every pose has a centre target. This prevents a stable but unintended
+    # view from being accepted merely because its corners are detectable.
+    tolerance = .14 if index in (1, 2, 3, 4) else .13
+    dx, dy = metric['centre'][0]-target[0], metric['centre'][1]-target[1]
+    if abs(dx) > tolerance or abs(dy) > tolerance:
+        return False, '棋盘中心未进入画面目标框，请按提示移动。'
+    if index == 5 and reference_width and metric['width'] < reference_width*1.15:
+        return False, '棋盘还不够近，请再靠近一点。'
+    if index == 10 and reference_width and metric['width'] > reference_width*.86:
+        return False, '棋盘还不够远，请再拉远一点。'
+    if index == 11:
+        if reference_width and metric['width'] < reference_width*1.10:
+            return False, '棋盘还不够近，请斜着靠近一点。'
+        if max(metric['left_ratio'], 1/metric['left_ratio'],
+               metric['top_ratio'], 1/metric['top_ratio']) < 1.08:
+            return False, '请让棋盘斜着靠近镜头。'
+    if index == 6 and metric['left_ratio'] < 1.08:
+        return False, '请让棋盘左边更靠近镜头。'
+    if index == 7 and metric['left_ratio'] > 1/1.08:
+        return False, '请让棋盘右边更靠近镜头。'
+    if index == 8 and metric['top_ratio'] < 1.08:
+        return False, '请让棋盘上边更靠近镜头。'
+    if index == 9 and metric['top_ratio'] > 1/1.08:
+        return False, '请让棋盘下边更靠近镜头。'
+    return True, ''
+
+
+def placement(stream, *diagram):
+    if isinstance(stream, Preview):
+        stream.diagram = diagram
+        if diagram[0] != 'hand':
+            stream.set_guide(None)
+
+
+def status(stream, stage, detail):
+    print(detail, flush=True)
+    if isinstance(stream, Preview):
+        stream.stage, stream.detail = stage, detail
+
+
+def busy(stream, message):
+    if isinstance(stream, Preview):
+        stream.show(message)
+
+
+def prompt(message, options=None, stream=None):
+    options = options or {'': '继续'}
+    if isinstance(stream, Preview):
+        if stream.window:
+            print(message, flush=True)
+            return stream.show(message, options)
+        stream.show(message)
+    labels = '，'.join((key or '回车')+' '+name for key, name in options.items())
+    while True:
+        answer = input(message + '（'+labels+'，q 退出）> ').strip().lower()
+        if answer == 'q':
+            raise KeyboardInterrupt
+        if answer in options:
+            return answer
+        print('输入无效，请按提示操作。')
+
+
+def capture(stream, size, folder, label, count):
+    busy(stream, '正在采集 %d 帧，请保持棋盘和相机静止。' % count)
+    # Drain buffered frames after the operator has finished moving the board.
+    for _ in range(5):
+        read_frame(stream, size)
+    samples = []
+    for i in range(count):
+        frame = read_frame(stream, size)
+        p = corners(frame)
+        if p is None:
+            cv2.imwrite(str(folder/'last.png'), frame)
+            status(stream, '重拍', '没有看清全部 54 个角点。请让四边留白、避开反光，停稳再试。')
+            return None
+        if not cv2.imwrite(str(folder/('%s-%d.png' % (label, i))), frame):
+            raise OSError('无法保存原图，请检查磁盘空间')
+        samples.append(p)
+    return np.asarray(samples)
+
+
+def manual_view(stream, size, views, pose, index, reference_width):
+    """Read one requested view and reject it before it is written to disk."""
+    _set_live_guide(stream, index, size, reference_width, None, False, 'MOVE')
+    busy(stream, '按下拍摄后检查目标框、角点和视角重复性。')
+    for _ in range(5):
+        read_frame(stream, size)
+    frame = read_frame(stream, size)
+    p = corners(frame)
+    if p is None:
+        _set_live_guide(stream, index, size, reference_width, None, False, 'SHOW WHOLE BOARD')
+        status(stream, '重拍', '没有看清全部 54 个角点。请让四边留白后再按拍摄。')
+        return None
+    position_ok, message = pose_check(index, p, size, reference_width)
+    if not position_ok:
+        _set_live_guide(stream, index, size, reference_width, p, False, 'MOVE INTO BOX')
+        status(stream, '重拍', message)
+        return None
+    if duplicate(p, views, size):
+        _set_live_guide(stream, index, size, reference_width, p, False, 'MOVE')
+        status(stream, '重拍', '与已有视角太像，请移动到目标框内的另一处或改变倾角。')
+        return None
+    _set_live_guide(stream, index, size, reference_width, p, True, 'READY')
+    return frame, p
+
+
+def duplicate(p, views, size):
+    return any(np.linalg.norm(p-q, axis=1).mean() <= min(size)*.04 for q in views)
+
+
+def _set_live_guide(stream, index, size, reference_width, points, valid, label):
+    setter = getattr(stream, 'set_guide', None)
+    if callable(setter):
+        setter(pose_outline(index, size, reference_width) if index is not None else None,
+               points, valid, label)
+
+
+def auto_view(stream, size, views, pose, index=None):
+    anchor = None
+    last_message = None
+    window = stream.window if isinstance(stream, Preview) else None
+    reference_width = board_metrics(views[0], size)['width'] if views else None
+    _set_live_guide(stream, index, size, reference_width, None, False, 'MOVE')
+    if isinstance(stream, Preview):
+        stream.stage = '1 / 3    手持采集  ·  已收 %d 张' % len(views)
+        stream.show(pose+'，停稳后自动拍照。', {'s': '跳过这个姿势'}, wait=False)
+    while True:
+        if (not window and sys.platform.startswith('linux') and sys.stdin.isatty()
+                and select.select([sys.stdin], [], [], 0)[0]):
+            command = sys.stdin.readline().strip().lower()
+            if command == 'q':
+                raise KeyboardInterrupt
+            if command == 's':
+                return None
+        frame = read_frame(stream, size)
+        p = corners(frame, stretch=False)
+        if window and window.skip_requested():
+            return None
+        now = time.monotonic()
+        if p is None:
+            anchor = None
+            message, label = pose+'。请让棋盘完整入镜，四周留白。', 'SHOW WHOLE BOARD'
+        else:
+            position_ok, position_message = pose_check(index, p, size, reference_width)
+            if not position_ok:
+                anchor = None
+                message, label = pose+'。'+position_message, 'MOVE INTO BOX'
+            elif duplicate(p, views, size):
+                anchor = None
+                message, label = pose+'。与之前太像时，再多移动一点。', 'MOVE'
+            else:
+                if anchor is None or np.linalg.norm(p-anchor, axis=1).mean() > 3:
+                    anchor, start = p, now
+                elif now-start >= .35:
+                    _set_live_guide(stream, index, size, reference_width, p, True, 'CAPTURE')
+                    return frame, p
+                message, label = '停稳，正在自动拍照', 'HOLD'
+            _set_live_guide(stream, index, size, reference_width, p,
+                            position_ok and label not in ('MOVE', 'MOVE INTO BOX'), label)
+        if p is None:
+            _set_live_guide(stream, index, size, reference_width, None, False, label)
+        if last_message != message:
+            last_message = message
+            if isinstance(stream, Preview):
+                stream.banner = '' if stream.window else 'AUTO  %d   %s' % (len(views), label)
+                stream.show('已收 %d 张，%s' % (len(views), message), {'s': '跳过这个姿势'}, wait=False)
+        time.sleep(.06)
+
+
+def resume_views(paths, folder, size):
+    views = []
+    for path in paths:
+        frame = cv2.imread(str(path))
+        if frame is None or list(frame.shape[1::-1]) != size:
+            continue
+        p = corners(frame)
+        if p is not None and not duplicate(p, views, size):
+            shutil.copyfile(str(path), str(folder/('lens-%02d-0.png' % len(views))))
+            views.append(p)
+    print('上次照片复核通过 %d 张。' % len(views))
+    return views
+
+
+def lens(stream, size, folder, manual=False, previous=()):
+    status(stream, '1 / 3    手持采集', '至少 12 个不同视角。先移动到四角，再靠近、拉远，向不同方向倾斜。')
+    if previous:
+        busy(stream, '正在重新检查上次拍摄的照片…')
+    views = resume_views(previous, folder, size) if previous else []
+    skipped = 0
+    while True:
+        n = len(views)
+        index = (n+skipped) % len(POSES)
+        if n >= len(POSES):
+            try:
+                busy(stream, '正在计算内参，请稍候…')
+                result = intrinsics(views, size)
+                if isinstance(stream, Preview):
+                    stream.banner = ''
+                status(stream, '内参通过', '内参通过，RMS %.3f px，目标 <1 px。' % result['intrinsic_rms'])
+                return dict(result, source='local')
+            except (ValueError, cv2.error) as exc:
+                span = np.ptp(np.asarray(views).reshape(-1, 2), axis=0)/size
+                if span[0] < .60:
+                    index = (1, 2, 4, 3)[(n+skipped) % 4]
+                elif span[1] < .60:
+                    index = (1, 4, 2, 3)[(n+skipped) % 4]
+                else:
+                    index = (6, 7, 8, 9, 11)[(n+skipped) % 5]
+                pose = POSES[index]
+                print('还需补拍。', exc)
+                status(stream, '补拍', '已收 %d 张，覆盖宽 %.0f%%、高 %.0f%%，各需 ≥60%%。%s。'
+                       % (n, 100*span[0], 100*span[1], pose))
+                if n % 6 == 0 and n > len(POSES):
+                    if prompt('内参尚未通过，请补拍或重新开始。', {'': '继续补拍', 'r': '重新采集'}, stream) == 'r':
+                        rejected = Path(tempfile.mkdtemp(prefix='retry-', dir=str(folder)))
+                        for path in folder.glob('lens-*.png'):
+                            path.replace(rejected/path.name)
+                        views.clear()
+                        skipped = 0
+                        status(stream, '1 / 3    手持采集', '本轮已清空。请重新摆板。')
+                        continue
+        else:
+            pose = POSES[index]
+        placement(stream, 'hand', index, pose)
+        reference_width = board_metrics(views[0], size)['width'] if views else None
+        # Put the orange target on screen before the manual prompt waits for
+        # the operator.  The preview thread supplies the live green detection
+        # frame while the operator decides when to press the shutter.
+        _set_live_guide(stream, index, size, reference_width, None, False, '')
+        if manual:
+            if prompt('已收 %d 张，%s，停稳拍摄' % (n, pose),
+                      {'': '拍摄', 's': '跳过这个姿势'}, stream) == 's':
+                skipped += 1
+                continue
+            photo = manual_view(stream, size, views, pose, index, reference_width)
+            if photo is None:
+                continue
+            frame, p = photo
+            if not cv2.imwrite(str(folder/('lens-%02d-0.png' % n)), frame):
+                raise OSError('无法保存原图，请检查磁盘空间')
+        else:
+            print('已收 %d 张，%s，停稳自动拍。' % (n, pose), flush=True)
+            photo = auto_view(stream, size, views, pose, index)
+            if photo is None:
+                skipped += 1
+                status(stream, '手持采集', '已跳过该姿势，不计入有效张数。可在其他位置补拍。')
+                continue
+            frame, p = photo
+            if not cv2.imwrite(str(folder/('lens-%02d-0.png' % n)), frame):
+                raise OSError('无法保存原图，请检查磁盘空间')
+        views.append(p)
+        span = np.ptp(np.asarray(views).reshape(-1, 2), axis=0)/size
+        status(stream, '1 / 3    手持采集', '已收 %d 张，最少 12 张。覆盖宽 %.0f%%、高 %.0f%%，各需 ≥60%%。'
+               % (len(views), 100*span[0], 100*span[1]))
+
+
+def check_stations(stream, cfg, folder, data, mount_cm):
+    # A different position is needed for an independent check.
+    stations = [(70, 0) if item == (mount_cm, 0) else item for item in CHECKS]
+    skipped, failed = [], []
+    while True:
+        for i, (cm, offset) in enumerate(stations, 1):
+            placement(stream, 'floor', cm, offset)
+            side = '居中' if not offset else ('向车左偏 8 cm' if offset > 0 else '向车右偏 8 cm')
+            while True:
+                action = prompt('复测 %d/%d　推杆前沿到黑格近边 %d cm，棋盘%s。停稳后拍摄。'
+                                % (i, len(stations), cm, side),
+                                {'': '拍摄 8 帧', 's': '跳过本站', 'm': '重做外参'}, stream)
+                if action == 'm':
+                    return False
+                if action == 's':
+                    if (cm, offset) not in skipped:
+                        skipped.append((cm, offset))
+                    status(stream, '3 / 3    地面复测',
+                           '已跳过 %d cm %s。当前通过 %d 站，跳过 %d 站。' %
+                           (cm, side, len(data['checks']), len(skipped)))
+                    break
+                samples = capture(stream, cfg['image_size'], folder, 'check-%d-%d' % (cm, offset), 8)
+                if samples is None:
+                    continue
+                try:
+                    result = check(data, samples, axle_gap(cfg, cm/100.), offset/100.)
+                except (ValueError, cv2.error) as exc:
+                    print(exc)
+                    status(stream, '复测重拍', '投影异常，请检查相机与板的位置。')
+                    continue
+                mean, peak = result['mean_mm'], result['max_mm']
+                status(stream, '3 / 3    地面复测' if result['passed'] else '超差，请重拍本站',
+                       '%s　推杆前方 %d～%d mm，平均 %.2f/8，最大 %.2f/15 mm，余量 %+.2f、%+.2f mm。'
+                       % ('通过' if result['passed'] else '超差', cm*10+23, cm*10+138, mean, peak, 8-mean, 15-peak))
+                if result['passed']:
+                    data['checks'].append(result)
+                    for pending in (skipped, failed):
+                        if (cm, offset) in pending:
+                            pending.remove((cm, offset))
+                    break
+                if (cm, offset) not in failed:
+                    failed.append((cm, offset))
+
+        # Never count a skipped station as evidence, or erase a measured failure.
+        gaps = [data['gap']] + [t['gap'] for t in data['checks']]
+        near = cfg['wheel_x'] + min(gaps)
+        far = cfg['wheel_x'] + max(gaps) + .138
+        stations = list(failed)
+        if near > .38:
+            near_cm = min(23, int((.38-cfg['bar_x'])*100+1e-6))
+            if near_cm < 2:
+                raise ValueError('请检查推杆前沿位置，无法覆盖近端 380 mm。')
+            if (near_cm, 0) not in stations:
+                stations.append((near_cm, 0))
+        if far < .82 or max(gaps)-data['gap'] < .20-1e-6:
+            far_cm = max(70, mount_cm+20)
+            if (far_cm, 0) not in stations:
+                stations.append((far_cm, 0))
+        if not stations:
+            near, far = verified_range(data, cfg)
+            data['skipped_checks'] = [dict(front_cm=x, left_cm=y) for x, y in skipped]
+            print('通过 %d 站，跳过 %d 站，车心前向范围 %.0f～%.0f mm。'
+                  % (len(data['checks']), len(skipped), near*1000, far*1000))
+            return True
+        placement(stream, 'floor', *stations[0])
+        status(stream, '需要补测，尚未保存',
+               '通过 %d 站，跳过 %d 站，超差未复核 %d 站。需覆盖车心前方 380～820 mm，至少一站比外参远 20 cm。'
+               % (len(data['checks']), len(skipped), len(failed)))
+        if prompt('还需补测 %d 站。可重做外参或退出保留原参数。' % len(stations),
+                  {'': '进入补测', 'm': '重做外参'}, stream) == 'm':
+            return False
+
+
+def floor(stream, cfg, folder, intr):
+    status(stream, '2 / 3    地面外参',
+           '内参 RMS %.3f px。箭头朝前，左右等距。车心到推杆前沿应为 %.1f mm，请核实。'
+           % (intr['intrinsic_rms'], cfg['bar_x']*1000))
+    skipped = []
+    while True:
+        cm = MOUNT_CHOICES[len(skipped)]
+        placement(stream, 'floor', cm, 0)
+        choice = prompt('棋盘平铺居中，从车头推杆前沿量到最近的黑格外沿 %d cm，不含纸边。' % cm,
+                        {'': '拍摄 %d cm' % cm, 's': '跳过，换距离'}, stream)
+        if choice == 's':
+            skipped.append(cm)
+            if len(skipped) == len(MOUNT_CHOICES):
+                skipped.clear()
+                status(stream, '2 / 3    地面外参', '至少需要一个居中摆位。请调整视野后重试，或退出保留原值。')
+            else:
+                status(stream, '2 / 3    地面外参', '已跳过 %d cm。请按新距离重新摆放，再拍摄。' % cm)
+            continue
+        samples = capture(stream, cfg['image_size'], folder, 'mount', 8)
+        if samples is None:
+            continue
+        try:
+            data = fit_front_mount(intr, samples, cfg, cm/100.)
+            data['skipped_mount_cm'] = list(skipped)
+            status(stream, '3 / 3    地面复测', '外参车前 %d cm，镜头高 %.1f mm，下俯 %.2f°，RMS %.3f px。'
+                   % (cm, data['center'][2]*1000, data['down_deg'], data['mount_rms']))
+        except (ValueError, cv2.error) as exc:
+            print(exc)
+            status(stream, '外参重拍', '外参失败，请检查距离、棋盘平整度和焦距。拍摄时保持静止。')
+            continue
+        if check_stations(stream, cfg, folder, data, cm):
+            return data
+        skipped.clear()
+        status(stream, '2 / 3    地面外参', '重新测量推杆前沿到近端黑格外沿。复测也将重新开始。')
+
+
+
+def saved_lens(size, camera):
+    path = ROOT/'intrinsics.json'
+    if not path.exists():
+        raise ValueError('还没有 chess/intrinsics.json，请先做一次完整标定。')
+    try:
+        intr = load(path)
+        k = np.asarray(intr['K'], dtype=float)
+        dist = np.asarray(intr['dist'], dtype=float)
+        valid = (intr.get('source', 'local') == 'local' and intr['size'] == size
+                 and intr.get('camera_index', camera) == camera
+                 and intr['views'] >= 12 and 0 <= intr['intrinsic_rms'] < 1
+                 and k.shape == (3, 3) and np.isfinite(k).all()
+                 and np.allclose(k[2], [0, 0, 1])
+                 and .2*size[0] < k[0, 0] < 3*size[0] and k[1, 1] > 0
+                 and .7 < k[0, 0]/k[1, 1] < 1.4
+                 and np.all(np.abs(k[:2, 2]/size-.5) < .22)
+                 and dist.shape == (5,) and np.isfinite(dist).all())
+    except (KeyError, TypeError, ValueError, OverflowError):
+        valid = False
+    if not valid:
+        raise ValueError('已存内参格式、精度、相机编号或分辨率不符合要求，请做完整标定。')
+    return intr
+
+
+def install(intr, data, cfg, folder, mount_only=False):
+    files = {ROOT/'camera.json': data}
+    if not mount_only:
+        files = {ROOT/'intrinsics.json': intr, ROOT/'camera.json': data}
+    for path, obj in files.items():
+        save(folder/path.name, obj)
+        if path.exists():
+            shutil.copy2(str(path), str(folder/('old-'+path.name)))
+    try:
+        for path in files:
+            (folder/path.name).replace(path)
+        verified_range(load_camera(cfg), cfg)
+    except BaseException:
+        for path in files:
+            old = folder/('old-'+path.name)
+            if old.exists():
+                shutil.copy2(str(old), str(path))
+            elif path.exists():
+                path.unlink()
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--camera', type=int, default=0)
+    parser.add_argument('--mount-only', action='store_true', help='reuse saved intrinsics, fit mount and verify')
+    parser.add_argument('--manual', action='store_true', help='use ENTER for each handheld view')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--no-preview', action='store_true', help='terminal only')
+    mode.add_argument('--web-preview', action='store_true', help='browser instead of X11 window')
+    parser.add_argument('--preview-port', type=int, default=0, help='default: automatic port')
+    args = parser.parse_args()
+    if not 0 <= args.preview_port <= 65535:
+        parser.error('Invalid preview port')
+    cfg = settings()
+    print('相机 %d，分辨率 %s，车心至推杆前沿 %.1f mm。请核对实车，若不符先退出修改 settings.json。'
+          % (args.camera, cfg['image_size'], cfg['bar_x']*1000))
+    print('A4 横向100%打印，校验线100 mm，棋盘230×161 mm。固定车和镜头，关闭其他相机程序。')
+    intr = None
+    if args.mount_only or (ROOT/'intrinsics.json').exists():
+        try:
+            intr = saved_lens(cfg['image_size'], args.camera)
+            print('已有内参，%d 个视角，RMS %.3f px。仅同一镜头、焦距、对焦和裁剪均未变时可复用。'
+                  % (intr['views'], intr['intrinsic_rms']))
+        except ValueError as exc:
+            if args.mount_only:
+                raise
+            print(exc)
+    base = ROOT/'captures'
+    previous = []
+    if not args.mount_only:
+        for session in sorted(base.glob('guided-*'), key=lambda d: d.stat().st_mtime, reverse=True):
+            previous = sorted(session.glob('lens-*.png'))
+            if previous:
+                print('找到上次照片 %d 张，只有镜头和设置没变才可以续拍。' % len(previous))
+                break
+
+    def choose(stream):
+        status(stream, '准备    ·    相机 %d' % args.camera,
+               '%d × %d，车心到推杆前沿 %.1f mm。A4 按 100%% 打印，校验线 100 mm。复用前请确认镜头和设置未变。'
+               % (cfg['image_size'][0], cfg['image_size'][1], 1000*cfg['bar_x']))
+        if args.mount_only:
+            prompt('复用已有内参，只做外参与复测。', {'': '开始外参'}, stream)
+            return 'e'
+        # Keep the command-line flag as the default, while exposing both
+        # capture modes in the native/web UI for every normal session.
+        choices = {'': '手动拍摄' if args.manual else '开始自动采集'}
+        choices['a' if args.manual else 'm'] = '自动拍摄' if args.manual else '手动拍摄'
+        if previous:
+            choices['c'] = '续拍 %d 张' % len(previous)
+        if intr is not None:
+            choices['e'] = '只标外参'
+        return prompt('手持棋盘，四边完整入镜。请选择自动拍或手动拍。'+
+                      ('当前回车为手动拍摄。' if args.manual else '当前回车为自动拍摄。'), choices, stream)
+    if args.no_preview:
+        choice = choose(None)
+    camera = open_camera(args.camera, cfg['image_size'])
+    stream = camera
+    try:
+        if not args.no_preview:
+            stream = Preview(camera, cfg['image_size'], args.preview_port,
+                             auto_window=not (args.web_preview or args.preview_port))
+            if stream.window:
+                print('实时窗口已打开。请在窗口里按回车或点按钮，Esc 退出标定。', flush=True)
+            else:
+                print('电脑浏览器打开以下临时预览链接，请勿转发。')
+                print(stream.url, flush=True)
+            choice = choose(stream)
+        manual = args.manual
+        if choice == 'a':
+            manual = False
+        elif choice == 'm':
+            manual = True
+        mount_only = choice == 'e'
+        base.mkdir(exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix='guided-', dir=str(base)))
+        print('原图与旧参数备份目录', folder)
+        if not mount_only:
+            print('手持棋盘，完整入镜。先移到四角，再靠近、拉远，向不同方向倾斜。')
+            if manual:
+                print('每张按回车拍摄。位置仍会在保存前检查，至少 12 张，S 跳过，Ctrl+C 退出。')
+            else:
+                print('每次进入目标框并停稳后自动拍摄。至少 12 张，S 跳过，Ctrl+C 退出。')
+            intr = lens(stream, cfg['image_size'], folder, manual, previous if choice == 'c' else ())
+            intr['camera_index'] = args.camera
+        data = floor(stream, cfg, folder, intr)
+        busy(stream, '复测通过，正在备份、保存和回读参数…')
+        install(intr, data, cfg, folder, mount_only)
+        near, far = verified_range(data, cfg)
+        status(stream, '标定完成    ·    通过 %d 站，跳过 %d 站' % (len(data['checks']), len(data['skipped_checks'])),
+               '车心前方 %.0f～%.0f mm。%s。重启视觉程序后生效。' %
+               (near*1000, far*1000, '外参已更新，原内参保持不变' if mount_only else '内外参已更新并回读验证'))
+        if isinstance(stream, Preview) and stream.window:
+            try:
+                prompt('标定已保存，最差一站平均误差 %.2f mm，最大误差 %.2f mm。'
+                       % (max(t['mean_mm'] for t in data['checks']), max(t['max_mm'] for t in data['checks'])),
+                       {'': '完成'}, stream)
+            except KeyboardInterrupt:
+                pass  # Closing the result panel does not undo a verified save.
+    except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+        if isinstance(stream, Preview) and stream.window:
+            status(stream, '标定未完成', str(exc))
+            try:
+                prompt('未能完成标定，请检查相机、参数和存储空间。', {'': '关闭'}, stream)
+            except KeyboardInterrupt:
+                pass
+        raise
+    finally:
+        if isinstance(stream, Preview):
+            stream.close()
+        camera.release()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        raise SystemExit('已取消。')
+    except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+        raise SystemExit('标定失败，请检查设备、分辨率及配置。%s' % exc)

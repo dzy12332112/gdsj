@@ -1,0 +1,224 @@
+"""OpenCV optical frame (right, down, forward) and base_link (forward, left, up)."""
+import json
+import math
+from pathlib import Path
+import sys
+
+sys.path[:] = [p for p in sys.path if '/python2.7/' not in p]
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+PATTERN = (9, 6)
+SQUARE = .023
+
+
+def load(path):
+    with open(str(path), encoding='utf8') as f:
+        return json.load(f)
+
+
+def save(path, obj):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj, indent=2, allow_nan=False) + '\n', encoding='utf8')
+    tmp.replace(path)
+
+
+def load_camera(cfg):
+    data = load(ROOT/'camera.json')
+    intr = load(ROOT/'intrinsics.json')
+    if (data.get('source', 'local') != intr.get('source', 'local')
+            or data['wheel_x'] != cfg['wheel_x'] or data['size'] != cfg['image_size']
+            or any(data[key] != intr[key] for key in ('K', 'dist', 'size'))):
+        raise ValueError('Intrinsics, resolution or wheel reference changed. Run mount and check.')
+    return data
+
+
+def settings(race=False):
+    return configure(load(ROOT / 'settings.json'), race)
+
+
+def simulation_settings(race=True):
+    cfg = settings(race)
+    cfg['measured'] = False
+    return cfg
+
+
+def configure(raw, race=False):
+    cfg = dict(raw)
+    if 'simulation' in raw:
+        raise ValueError('Migrate simulation speeds to race in settings.json and recheck measured flags')
+    preset = cfg.pop('race', {})
+    cfg['center_width'] = cfg['bar_width']
+    cfg['side_rod_length'] = 0.
+    cfg['race'] = race
+    if race:
+        for key in ('side_rod_length', 'body_radius', 'travel_speed', 'push_speed',
+                    'capture_speed', 'yaw_speed', 'attack_after_s', 'patrol_interval_s'):
+            cfg[key] = preset[key]
+        cfg['measured'] = raw['measured'] is True and preset['measured'] is True
+        if cfg['side_rod_length'] <= 0 or cfg['body_radius'] < raw['body_radius']:
+            raise ValueError('Check the two side rods and the complete swept radius')
+        # One continuous contact face, with two symmetric, collinear extensions.
+        cfg['bar_width'] += 2*cfg['side_rod_length']
+    if not (0 < cfg['confidence'] <= 1 and 0 <= cfg['own_weight'] <= 1
+            and .01 <= cfg['wheel_x'] <= cfg['bar_x'] <= .30
+            and .06 <= cfg['bar_width'] <= .30
+            and math.hypot(cfg['bar_x'], cfg['bar_width']/2) <= cfg['body_radius'] <= .32
+            and .02 <= cfg['clearance'] <= .15
+            and .005 <= cfg['edge_margin'] < cfg['bar_width']/2
+            and .02 <= cfg['piece_radius'] <= .05 and .005 <= cfg['piece_height'] <= .04
+            and .05 <= cfg['push_speed'] <= (.40 if race else .25)
+            and cfg['push_speed'] <= cfg['travel_speed'] <= (.70 if race else .30)
+            and cfg['capture_speed'] <= (.19 if race else .25)
+            and .04 <= cfg['capture_speed'] <= cfg['push_speed'] and .12 <= cfg['max_frame_age'] <= .8
+            and type(cfg['attack_enabled']) is bool and type(cfg['patrol_enabled']) is bool
+            and 0 <= cfg['attack_after_s'] <= 120 and 5 <= cfg['patrol_interval_s'] <= 120
+            and type(cfg['attack_remaining']) is int and 0 <= cfg['attack_remaining'] <= 32
+            and 3 <= cfg['attack_cooldown_s'] <= 120 and 0 <= cfg['clear_friendly_cost'] <= 1
+            and .4 <= cfg['yield_s'] <= 3.
+            and .1 <= cfg['yaw_speed'] <= (1.8 if race else .7) and 0 < cfg['seconds'] <= 120):
+        raise ValueError('Check settings.json, including the swept radius of both bar ends')
+    return cfg
+
+
+def board_points(near_x, left=0.):
+    # Row 0 is at the far end, col 0 on the car's left. Origin of the tape
+    # measure is the wheel axle, NOT the first inner corner or the paper edge.
+    return np.float32([(near_x+(6-j)*SQUARE, left+(4-i)*SQUARE, 0.)
+                       for j in range(6) for i in range(9)])
+
+
+def corners(frame, stretch=True):
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    ok, points = cv2.findChessboardCorners(gray, PATTERN)
+    if ok:
+        p = points.reshape(6, 9, 2)
+        # Use a window smaller than the foreshortened square on the far side.
+        space = min(np.linalg.norm(np.diff(p, axis=a), axis=2).min() for a in (0, 1))
+    if not ok or space < 4:
+        # Resolve shallow views without using the expected board pose.
+        if stretch:
+            tall = cv2.resize(gray, None, fx=1, fy=3, interpolation=cv2.INTER_CUBIC)
+            p = corners(tall, False)
+            if p is not None:
+                p[:, 1] = (p[:, 1]+.5)/3-.5
+            return p
+        return None
+    win = min(7, max(2, int(space*.4)))
+    cv2.cornerSubPix(gray, points, (win, win), (-1, -1),
+                     (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 35, .001))
+    if p[0, :, 1].mean() > p[-1, :, 1].mean():
+        p = p[::-1]
+    if p[:, 0, 0].mean() > p[:, -1, 0].mean():
+        p = p[:, ::-1]
+    return p.reshape(-1, 2).copy()
+
+
+def intrinsics(samples, size):
+    unique = []
+    for p in samples:
+        if all(np.linalg.norm(p-q, axis=1).mean() > min(size)*.04 for q in unique):
+            unique.append(p)
+    if len(unique) < 12:
+        raise ValueError('Need >=12 distinct views, have %d. Vary position and tilt.' % len(unique))
+    pts = np.array(unique).reshape(-1, 2)
+    if np.any(np.ptp(pts, axis=0) < np.array(size)*.60):
+        raise ValueError('Cover more of the image including corners')
+    world = board_points(0)
+    rms, k, dist, r, t = cv2.calibrateCamera([world]*len(unique), unique, tuple(size), None, None)
+    # Repeated fronto-parallel views do not constrain focal length reliably.
+    normals = np.array([cv2.Rodrigues(a)[0][:, 2] for a in r])
+    normals *= np.sign(normals[:, 2:3])
+    if np.max(np.ptp(normals[:, :2], axis=0)) < .35:
+        raise ValueError('Tilt the board in more directions')
+    if not (0 <= rms < 1 and .7 < k[0, 0]/k[1, 1] < 1.4
+            and .2*size[0] < k[0, 0] < 3*size[0] and np.isfinite(dist).all()
+            and np.all(np.abs(k[:2, 2]/size-.5) < .22)):
+        raise ValueError('Unreliable intrinsics, RMS %.3f px. Retake views.' % rms)
+    return dict(size=list(size), K=k.tolist(), dist=dist.ravel().tolist(),
+                views=len(unique), intrinsic_rms=rms)
+
+
+class Camera:
+    def __init__(self, data):
+        self.k = np.array(data['K'], dtype=float)
+        self.d = np.array(data['dist'], dtype=float)
+        self.size = tuple(data['size'])
+        self.rvec = np.array(data['rvec'], dtype=float).reshape(3)
+        self.t = np.array(data['tvec'], dtype=float).reshape(3)
+        self.r = cv2.Rodrigues(self.rvec)[0]
+        self.center = -self.r.T.dot(self.t)
+        if not (.04 < self.center[2] < .50 and self.r[2, 0] > .1 and self.r[2, 2] < -.04
+                and self.r[0, 1] < -.65 and np.linalg.norm(self.center[:2]) < .40):
+            raise ValueError('Implausible camera mount. Check orientation, scale and reference edge.')
+
+    def project(self, xyz):
+        return cv2.projectPoints(np.asarray(xyz, dtype=float), self.rvec, self.t,
+                                 self.k, self.d)[0].reshape(-1, 2)
+
+    def plane(self, uv, height=0.):
+        rays = cv2.undistortPoints(np.asarray(uv, dtype=float).reshape(-1, 1, 2),
+                                   self.k, self.d).reshape(-1, 2)
+        rays = np.column_stack((rays, np.ones(len(rays)))).dot(self.r)
+        if not np.all(rays[:, 2] < -.025) or height >= self.center[2]:
+            raise ValueError('Ray misses floor')
+        return self.center[:2] + rays[:, :2]*((height-self.center[2])/rays[:, 2:3])
+
+    def box_xy(self, box, cfg):
+        return self.boxes_xy([box], cfg)[0]
+
+    def boxes_xy(self, boxes, cfg):
+        """Batched cylinder fit shared by synthetic and real detector boxes."""
+        results = [None]*len(boxes)
+        if not len(boxes):
+            return results
+        bounds = np.array(boxes, dtype=float).reshape(-1, 2, 2)
+        lo, hi = bounds[:, 0], bounds[:, 1]
+        valid = ((lo >= 2) & (hi < np.array(self.size)-2) & (hi-lo >= 6)).all(axis=1)
+        h, r = cfg['piece_height'], cfg['piece_radius']
+        if h >= self.center[2]:
+            return results
+        a = np.arange(32)*math.pi/16
+        rim = np.column_stack((np.tile(r*np.cos(a), 2), np.tile(r*np.sin(a), 2),
+                               np.repeat([0., h], len(a))))
+        uv = (lo+hi)/2
+        # Isolate rays above the horizon, so one invalid box cannot spoil a frame.
+        def intersect(pixels):
+            rays = cv2.undistortPoints(pixels.reshape(-1, 1, 2), self.k, self.d).reshape(-1, 2)
+            rays = np.column_stack((rays, np.ones(len(rays)))).dot(self.r)
+            valid[:] &= rays[:, 2] < -.025
+            return self.center[:2]+rays[:, :2]*((h/2-self.center[2])/np.minimum(-.025, rays[:, 2:3]))
+
+        xy = intersect(uv)
+        for _ in range(3):
+            center = np.column_stack((xy, np.zeros(len(xy))))
+            xyz = (center[:, None]+rim).reshape(-1, 3)
+            pixels = self.project(xyz).reshape(len(xy), len(rim), 2)
+            error = uv-(pixels.min(axis=1)+pixels.max(axis=1))/2
+            mid = self.project(center+[0., 0., h/2])
+            xy = intersect(mid+error)
+        ratio = (hi-lo)/np.maximum(np.ptp(pixels, axis=1), 1.)
+        valid &= ((ratio > .57) & (ratio < 1.55)).all(axis=1) & (xy[:, 0] > .08) & (xy[:, 0] < 3)
+        for i in np.flatnonzero(valid):
+            results[i] = tuple(map(float, xy[i]))
+        return results
+
+
+def fit_mount(intr, samples, wheel, gap, left=0.):
+    world = board_points(wheel+gap, left)
+    uv = np.median(samples, axis=0)
+    if np.max(np.linalg.norm(samples-uv, axis=2)) > 2:
+        raise ValueError('Board/camera moved between frames')
+    ok, r, t = cv2.solvePnP(world, uv, np.array(intr['K']), np.array(intr['dist']))
+    if not ok:
+        raise ValueError('PnP failed')
+    result = dict(intr, rvec=r.ravel().tolist(), tvec=t.ravel().tolist(),
+                  wheel_x=wheel, gap=gap, left=left, checks=[])
+    cam = Camera(result)
+    rms = float(np.sqrt(np.mean(np.sum((cam.project(world)-uv)**2, axis=1))))
+    if not 0 <= rms < 1.:
+        raise ValueError('Mount RMS %.3f px too large' % rms)
+    result.update(center=cam.center.tolist(), mount_rms=rms,
+                  down_deg=math.degrees(math.asin(-cam.r[2, 2])))
+    return result

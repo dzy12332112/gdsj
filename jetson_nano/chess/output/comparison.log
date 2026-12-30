@@ -1,0 +1,83 @@
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.448, "completed": 1, "contacts": 0, "ejected": 0, "ended": 120.0, "first_s": 21.32, "flank": 1, "glances": 1, "hold": 20.48, "idle_tail": 0.4, "inside": 1, "last_push": 21.32, "last_success": 36.64, "loaded": 1, "multi_s": 1.84, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 1, "peak": 2, "prep_s": 4.2, "pushes": 1, "race": false, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 3, "rival": 1, "rolling": 1, "seed": 0, "still_s": 22.8, "team": "red", "yields": 4}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4637, "completed": 1, "contacts": 2, "ejected": 0, "ended": 120.0, "first_s": 21.88, "flank": 1, "glances": 2, "hold": 12.68, "idle_tail": 0.0, "inside": 0, "last_push": 67.8, "last_success": 38.12, "loaded": 1, "multi_s": 14.84, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 1, "peak": 2, "prep_s": 3.64, "pushes": 2, "race": false, "raids": 0, "reason": "Time limit during search", "recover": 0, "releases": 1, "replans": 4, "rival": 1, "rolling": 0, "seed": 0, "still_s": 23.16, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4355, "completed": 1, "contacts": 1, "ejected": 1, "ended": 120.0, "first_s": 22.36, "flank": 1, "glances": 1, "hold": 12.44, "idle_tail": 1.32, "inside": 1, "last_push": 90.36, "last_success": 96.08, "loaded": 1, "multi_s": 2.04, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 1, "peak": 2, "prep_s": 8.24, "pushes": 3, "race": false, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 4, "rival": 0, "rolling": 0, "seed": 1, "still_s": 25.64, "team": "red", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4408, "completed": 1, "contacts": 1, "ejected": 0, "ended": 120.0, "first_s": 22.6, "flank": 2, "glances": 1, "hold": 13.96, "idle_tail": 0.64, "inside": 1, "last_push": 22.6, "last_success": 38.28, "loaded": 1, "multi_s": 5.8, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 1, "peak": 2, "prep_s": 9.48, "pushes": 1, "race": false, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 4, "rival": 1, "rolling": 0, "seed": 1, "still_s": 27.4, "team": "white", "yields": 6}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4806, "completed": 1, "contacts": 1, "ejected": 1, "ended": 120.0, "first_s": 21.32, "flank": 1, "glances": 1, "hold": 10.52, "idle_tail": 2.24, "inside": 0, "last_push": 75.56, "last_success": 81.68, "loaded": 1, "multi_s": 5.32, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 0, "peak": 2, "prep_s": 8.2, "pushes": 3, "race": false, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 3, "rival": 0, "rolling": 1, "seed": 2, "still_s": 25.84, "team": "red", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4665, "completed": 1, "contacts": 12, "ejected": 0, "ended": 120.0, "first_s": 21.72, "flank": 0, "glances": 1, "hold": 23.04, "idle_tail": 0.28, "inside": 0, "last_push": 75.12, "last_success": 42.48, "loaded": 1, "multi_s": 2.32, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 0, "peak": 2, "prep_s": 4.52, "pushes": 3, "race": false, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 3, "replans": 4, "rival": 1, "rolling": 0, "seed": 2, "still_s": 23.6, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4438, "completed": 1, "contacts": 4, "ejected": 1, "ended": 120.0, "first_s": 23.08, "flank": 1, "glances": 1, "hold": 13.04, "idle_tail": 0.32, "inside": 1, "last_push": 108.92, "last_success": 114.88, "loaded": 1, "multi_s": 1.36, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 1, "peak": 2, "prep_s": 3.24, "pushes": 3, "race": false, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 2, "replans": 1, "rival": 0, "rolling": 1, "seed": 3, "still_s": 18.68, "team": "red", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5014, "completed": 1, "contacts": 1, "ejected": 0, "ended": 120.0, "first_s": 22.56, "flank": 2, "glances": 1, "hold": 18.84, "idle_tail": 0.68, "inside": 1, "last_push": 22.56, "last_success": 38.88, "loaded": 1, "multi_s": 2.6, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 1, "peak": 2, "prep_s": 7.4, "pushes": 1, "race": false, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 3, "rival": 1, "rolling": 0, "seed": 3, "still_s": 28.92, "team": "white", "yields": 8}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5413, "completed": 1, "contacts": 1, "ejected": 0, "ended": 120.0, "first_s": 21.88, "flank": 2, "glances": 1, "hold": 16.16, "idle_tail": 1.8, "inside": 0, "last_push": 73.76, "last_success": 87.28, "loaded": 1, "multi_s": 1.28, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 0, "peak": 2, "prep_s": 6.36, "pushes": 5, "race": false, "raids": 1, "reason": "Time limit during search", "recover": 0, "releases": 2, "replans": 3, "rival": 1, "rolling": 0, "seed": 4, "still_s": 25.64, "team": "red", "yields": 4}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4977, "completed": 1, "contacts": 15, "ejected": 0, "ended": 120.0, "first_s": 22.8, "flank": 2, "glances": 1, "hold": 14.72, "idle_tail": 1.08, "inside": 0, "last_push": 97.0, "last_success": 38.0, "loaded": 1, "multi_s": 7.08, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 0, "peak": 2, "prep_s": 7.04, "pushes": 3, "race": false, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 2, "replans": 4, "rival": 1, "rolling": 0, "seed": 4, "still_s": 27.96, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5357, "completed": 2, "contacts": 18, "ejected": 0, "ended": 120.0, "first_s": 8.68, "flank": 0, "glances": 2, "hold": 9.08, "idle_tail": 0.96, "inside": 4, "last_push": 84.04, "last_success": 91.68, "loaded": 2, "multi_s": 11.76, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 2, "peak": 5, "prep_s": 6.12, "pushes": 5, "race": true, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 4, "rival": 4, "rolling": 5, "seed": 0, "still_s": 33.68, "team": "red", "yields": 6}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5144, "completed": 2, "contacts": 14, "ejected": 2, "ended": 120.0, "first_s": 8.48, "flank": 1, "glances": 4, "hold": 10.24, "idle_tail": 1.16, "inside": 2, "last_push": 102.36, "last_success": 109.04, "loaded": 2, "multi_s": 15.0, "opponent_end": 120.0, "opponent_reason": "Time limit during search", "own_trips": 2, "peak": 5, "prep_s": 3.44, "pushes": 8, "race": true, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 1, "replans": 6, "rival": 3, "rolling": 7, "seed": 0, "still_s": 38.48, "team": "white", "yields": 4}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5893, "completed": 2, "contacts": 4, "ejected": 4, "ended": 120.0, "first_s": 8.76, "flank": 1, "glances": 2, "hold": 7.32, "idle_tail": 2.08, "inside": 1, "last_push": 101.64, "last_success": 87.48, "loaded": 2, "multi_s": 10.64, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 2, "peak": 5, "prep_s": 8.12, "pushes": 11, "race": true, "raids": 3, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 6, "rival": 0, "rolling": 10, "seed": 1, "still_s": 44.24, "team": "red", "yields": 3}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5558, "completed": 2, "contacts": 13, "ejected": 3, "ended": 120.0, "first_s": 9.32, "flank": 1, "glances": 2, "hold": 11.52, "idle_tail": 1.0, "inside": 2, "last_push": 59.64, "last_success": 63.04, "loaded": 2, "multi_s": 10.56, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 1, "peak": 5, "prep_s": 2.24, "pushes": 4, "race": true, "raids": 3, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 5, "rival": 2, "rolling": 3, "seed": 1, "still_s": 43.32, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5516, "completed": 3, "contacts": 2, "ejected": 0, "ended": 120.0, "first_s": 8.92, "flank": 0, "glances": 4, "hold": 10.12, "idle_tail": 0.8, "inside": 2, "last_push": 97.52, "last_success": 104.8, "loaded": 3, "multi_s": 10.32, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 2, "peak": 4, "prep_s": 4.6, "pushes": 5, "race": true, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 3, "rival": 5, "rolling": 5, "seed": 2, "still_s": 29.8, "team": "red", "yields": 4}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5064, "completed": 3, "contacts": 6, "ejected": 0, "ended": 120.0, "first_s": 9.12, "flank": 2, "glances": 4, "hold": 8.32, "idle_tail": 1.4, "inside": 3, "last_push": 107.36, "last_success": 110.8, "loaded": 3, "multi_s": 13.48, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 3, "peak": 4, "prep_s": 7.56, "pushes": 4, "race": true, "raids": 0, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 4, "rival": 2, "rolling": 4, "seed": 2, "still_s": 42.88, "team": "white", "yields": 13}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5371, "completed": 3, "contacts": 7, "ejected": 2, "ended": 120.0, "first_s": 8.44, "flank": 0, "glances": 3, "hold": 9.48, "idle_tail": 1.12, "inside": 8, "last_push": 79.88, "last_success": 86.36, "loaded": 3, "multi_s": 16.0, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 3, "peak": 5, "prep_s": 2.92, "pushes": 6, "race": true, "raids": 2, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 3, "rival": 4, "rolling": 4, "seed": 3, "still_s": 38.2, "team": "red", "yields": 5}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5153, "completed": 3, "contacts": 6, "ejected": 4, "ended": 120.0, "first_s": 8.48, "flank": 1, "glances": 3, "hold": 8.04, "idle_tail": 0.4, "inside": 7, "last_push": 111.76, "last_success": 115.12, "loaded": 3, "multi_s": 14.96, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 3, "peak": 5, "prep_s": 3.44, "pushes": 6, "race": true, "raids": 2, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 1, "rival": 2, "rolling": 4, "seed": 3, "still_s": 33.04, "team": "white", "yields": 5}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4882, "completed": 3, "contacts": 3, "ejected": 2, "ended": 120.0, "first_s": 8.92, "flank": 0, "glances": 3, "hold": 10.48, "idle_tail": 0.84, "inside": 3, "last_push": 108.8, "last_success": 113.8, "loaded": 3, "multi_s": 17.48, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 2, "peak": 4, "prep_s": 4.8, "pushes": 7, "race": true, "raids": 1, "reason": "Time limit", "recover": 0, "releases": 5, "replans": 4, "rival": 2, "rolling": 6, "seed": 4, "still_s": 35.16, "team": "red", "yields": 9}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5449, "completed": 2, "contacts": 5, "ejected": 4, "ended": 120.0, "first_s": 9.0, "flank": 2, "glances": 2, "hold": 11.04, "idle_tail": 0.92, "inside": 2, "last_push": 57.08, "last_success": 64.88, "loaded": 2, "multi_s": 11.48, "opponent_end": 120.0, "opponent_reason": "Time limit", "own_trips": 2, "peak": 4, "prep_s": 3.88, "pushes": 4, "race": true, "raids": 4, "reason": "Time limit", "recover": 0, "releases": 0, "replans": 2, "rival": 2, "rolling": 2, "seed": 4, "still_s": 36.12, "team": "white", "yields": 3}
+standard 10 games
+ended mean 120.000, min 120.000, max 120.000
+opponent_end mean 120.000, min 120.000, max 120.000
+idle_tail mean 0.876, min 0.000, max 2.240
+hold mean 15.588, min 10.520, max 23.040
+releases mean 1.000, min 0.000, max 3.000
+replans mean 3.300, min 1.000, max 4.000
+flank mean 1.300, min 0.000, max 2.000
+last_push mean 65.500, min 21.320, max 108.920
+last_success mean 61.232, min 36.640, max 114.880
+first_s mean 22.152, min 21.320, max 23.080
+pushes mean 2.500, min 1.000, max 5.000
+peak mean 2.000, min 2.000, max 2.000
+multi_s mean 4.448, min 1.280, max 14.840
+inside mean 0.500, min 0.000, max 1.000
+rival mean 0.700, min 0.000, max 1.000
+contacts mean 3.800, min 0.000, max 15.000
+closest_m mean 0.472, min 0.435, max 0.541
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 3.000, min 0.000, max 8.000
+completed mean 1.000, min 1.000, max 1.000
+loaded mean 1.000, min 1.000, max 1.000
+own_trips mean 0.600, min 0.000, max 1.000
+glances mean 1.100, min 1.000, max 2.000
+clear mean 0.300, min 0.000, max 1.000
+recover mean 0.000, min 0.000, max 0.000
+prep_s mean 6.232, min 3.240, max 9.480
+still_s mean 24.964, min 18.680, max 28.920
+rolling mean 0.300, min 0.000, max 1.000
+raids mean 0.400, min 0.000, max 1.000
+ejected mean 0.300, min 0.000, max 1.000
+race 10 games
+ended mean 120.000, min 120.000, max 120.000
+opponent_end mean 120.000, min 120.000, max 120.000
+idle_tail mean 1.068, min 0.400, max 2.080
+hold mean 9.564, min 7.320, max 11.520
+releases mean 0.600, min 0.000, max 5.000
+replans mean 3.800, min 1.000, max 6.000
+flank mean 0.800, min 0.000, max 2.000
+last_push mean 91.008, min 57.080, max 111.760
+last_success mean 94.700, min 63.040, max 115.120
+first_s mean 8.812, min 8.440, max 9.320
+pushes mean 6.000, min 4.000, max 11.000
+peak mean 4.600, min 4.000, max 5.000
+multi_s mean 13.168, min 10.320, max 17.480
+inside mean 3.400, min 1.000, max 8.000
+rival mean 2.600, min 0.000, max 5.000
+contacts mean 7.800, min 2.000, max 18.000
+closest_m mean 0.534, min 0.488, max 0.589
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 5.500, min 3.000, max 13.000
+completed mean 2.500, min 2.000, max 3.000
+loaded mean 2.500, min 2.000, max 3.000
+own_trips mean 2.200, min 1.000, max 3.000
+glances mean 2.900, min 2.000, max 4.000
+clear mean 0.700, min 0.000, max 1.000
+recover mean 0.000, min 0.000, max 0.000
+prep_s mean 4.712, min 2.240, max 8.120
+still_s mean 37.492, min 29.800, max 44.240
+rolling mean 5.000, min 2.000, max 10.000
+raids mean 1.800, min 0.000, max 4.000
+ejected mean 2.100, min 0.000, max 4.000
+PASS: 20 duels, both controllers checked

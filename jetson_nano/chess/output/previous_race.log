@@ -1,0 +1,25 @@
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.6438, "completed": 1, "contacts": 1, "first_s": 18.72, "inside": 3, "multi_s": 9.88, "patrols": 2, "peak": 3, "pushes": 2, "race": true, "reason": "Goal route blocked", "recover": 1, "rival": 2, "seed": 0, "team": "red", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5333, "completed": 1, "contacts": 3, "first_s": 18.76, "inside": 3, "multi_s": 8.52, "patrols": 2, "peak": 4, "pushes": 2, "race": true, "reason": "No reachable target", "recover": 0, "rival": 3, "seed": 0, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.6216, "completed": 1, "contacts": 0, "first_s": 18.92, "inside": 1, "multi_s": 7.0, "patrols": 2, "peak": 4, "pushes": 1, "race": true, "reason": "No reachable target", "recover": 0, "rival": 0, "seed": 1, "team": "red", "yields": 0}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.6413, "completed": 1, "contacts": 1, "first_s": 18.8, "inside": 0, "multi_s": 10.2, "patrols": 2, "peak": 3, "pushes": 2, "race": true, "reason": "Insufficient time for approach and push", "recover": 0, "rival": 2, "seed": 1, "team": "white", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.6118, "completed": 1, "contacts": 0, "first_s": 18.72, "inside": 1, "multi_s": 6.52, "patrols": 2, "peak": 3, "pushes": 1, "race": true, "reason": "No reachable target", "recover": 0, "rival": 2, "seed": 2, "team": "red", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5819, "completed": 1, "contacts": 3, "first_s": 18.56, "inside": 2, "multi_s": 7.84, "patrols": 2, "peak": 4, "pushes": 1, "race": true, "reason": "No reachable target", "recover": 0, "rival": 1, "seed": 2, "team": "white", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.6102, "completed": 1, "contacts": 0, "first_s": 19.28, "inside": 0, "multi_s": 7.96, "patrols": 1, "peak": 4, "pushes": 1, "race": true, "reason": "Goal route blocked", "recover": 0, "rival": 1, "seed": 3, "team": "red", "yields": 4}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5163, "completed": 1, "contacts": 5, "first_s": 19.48, "inside": 3, "multi_s": 7.92, "patrols": 2, "peak": 4, "pushes": 1, "race": true, "reason": "No reachable target", "recover": 0, "rival": 3, "seed": 3, "team": "white", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5401, "completed": 1, "contacts": 2, "first_s": 18.92, "inside": 2, "multi_s": 7.96, "patrols": 1, "peak": 4, "pushes": 1, "race": true, "reason": "Goal route blocked", "recover": 0, "rival": 2, "seed": 4, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.6359, "completed": 1, "contacts": 1, "first_s": 18.84, "inside": 1, "multi_s": 9.76, "patrols": 2, "peak": 3, "pushes": 2, "race": true, "reason": "No reachable target", "recover": 0, "rival": 0, "seed": 4, "team": "white", "yields": 0}
+race 10 games
+first_s mean 18.900, min 18.560, max 19.480
+pushes mean 1.400, min 1.000, max 2.000
+peak mean 3.600, min 3.000, max 4.000
+multi_s mean 8.356, min 6.520, max 10.200
+inside mean 1.600, min 0.000, max 3.000
+rival mean 1.600, min 0.000, max 3.000
+contacts mean 1.600, min 0.000, max 5.000
+closest_m mean 0.594, min 0.516, max 0.644
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 0.900, min 0.000, max 4.000
+completed mean 1.000, min 1.000, max 1.000
+patrols mean 1.800, min 1.000, max 2.000
+clear mean 0.200, min 0.000, max 1.000
+recover mean 0.100, min 0.000, max 1.000

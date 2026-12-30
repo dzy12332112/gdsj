@@ -1,0 +1,228 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全向车推棋 · 双车攻防回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f4;color:#1b2e36;font-family:"Microsoft YaHei",sans-serif}
+main{max-width:1180px;margin:auto;padding:4vh 30px}h1{font-size:26px;letter-spacing:1px;margin:0 0 6px}p{font-size:14px;line-height:1.8;color:#58717a;margin:5px 0}
+header,.controls,.stat{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+section{display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:24px;margin:22px 0 16px}canvas{width:100%;display:block;border:4px solid #1c353b;border-radius:8px}
+aside{padding:0}b{font-weight:600}small{display:block;color:#637b82;font-size:13px;margin-bottom:7px}
+#number{font:600 24px Arial;color:#14695e}#phase{font-weight:600;font-size:18px;margin:12px 0 4px}
+.stat{margin-top:7px;padding-top:6px;border-top:1px solid #c8d4d6;font-size:14px}#sensor{background:#162631;border-width:2px}#mode{color:#14695e}
+button,select{cursor:pointer;background:white;color:#183843;border:1px solid #cad8dc;font-size:14px;padding:9px 12px;border-radius:6px}button:hover{background:#d6ebe7}
+#toggle{background:#155e54;color:white;min-width:76px}input{flex:1;accent-color:#167b6c}#clock{font:14px monospace}
+footer{border-top:1px solid #c8d4d6;padding-top:8px;margin-top:22px}#notes{margin-top:18px;font-size:13px}
+#events{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:15px 0}#events button{font-size:13px;padding:6px 10px}#events button.active{background:#204650;color:#fff}#rival{color:#854284}#tactic{color:#14695e}
+#selectors,.rodrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#events button.clear:not(.active),#example{background:#e1f3ea;color:#125546;border-color:#79ab98}
+#tactic{max-width:205px;text-align:right}
+#selectors select{padding:8px 7px}.rodrow{justify-content:space-between;margin-top:14px;background:#fff;border:1px solid #dae1dc;padding:12px;border-radius:8px;font-size:13px}
+.rodrow small{margin:5px 0 0}#jump{color:white;background:#175b52;border:0}#carry{color:#14695e}
+@media(max-width:820px){section{grid-template-columns:1fr;gap:4px}main{padding:20px 14px}#number{font-size:30px}aside{padding:6px 0}.stat{margin-top:6px;padding-top:6px}}
+</style><body><main>
+<header><div><h1>全向车推棋 · 双车攻防回放</h1><p id="subtitle">3 × 2 米赛场　/　双方开局棋位未知</p></div>
+<div id="selectors"><select id="profile" aria-label="车速与推杆方案"><option value="race-">竞速 · 双侧加宽</option><option value="">原速 · 单推杆</option></select>
+<select id="layer" aria-label="地图视角"><option value="world">全场真值对照</option><option value="camera">车载观测</option></select>
+<select id="team" aria-label="队伍"><option value="red" selected>红方 · 左门</option><option value="white">白方 · 右门</option></select>
+<select id="seed" aria-label="随机棋局"><option value="">棋局 0</option><option value="-2">棋局 2</option><option selected value="-4">棋局 4</option><option value="mixed">混色清场复测</option></select>
+<select id="weight" aria-label="己方颜色权重和对照组"><option value="0">0　总数优先</option><option selected value="0.8">0.8　偏向己方</option><option value="1">1　只计己方</option><option value="map">0.8　关闭行进视觉纠偏</option></select></div></header>
+<section><div><canvas width="1200" height="800" id="arena"></canvas>
+<div class="rodrow"><div><b id="width"></b><small id="spec"></small></div><button id="example">看混色清场</button><button id="jump"></button></div>
+<p id="notes">深青车为我方，紫车为对方。绿色扇区表示相机工作范围。切到车载观测，仅显示当前识别的棋子和激光估计的障碍位置。绿色与紫色描边标记两队有效棋子。</p></div>
+<aside><small>模拟前视相机 · 轮廓检测框</small>
+<canvas id="sensor" width="640" height="360"></canvas>
+<div id="phase"></div><span id="mode"></span>
+<div class="stat">当前战术<b id="tactic"></b></div>
+<div class="stat">对方动作<b id="rival"></b></div>
+<div class="stat">我方实速 · 仿真<b id="velocity"></b></div>
+<div class="stat">推杆直接接触 · 当前 / 最高<b id="carry"></b></div>
+<div class="stat">当前检出<b id="seen"></b></div>
+<div class="stat">推送线横移修正<b id="shift"></b></div>
+<div class="stat">视觉匹配帧数<b id="locks"></b></div>
+<div class="stat">首趟接触横向误差<b id="accuracy"></b></div>
+<div class="stat">回推完成 / 发起<b id="pushes"></b></div>
+<div class="stat">有新棋进区的回推<b id="loaded"></b></div>
+<div class="stat">清出的对方棋子<b id="cleared"></b></div>
+<div class="stat">本趟候选 · 己方 / 总数<b id="selected"></b></div>
+<div class="stat">非推送阶段碰子事件<b id="bumps"></b></div>
+<div class="stat">有效枚数 · 我方 / 对方<b id="number"></b></div>
+<div class="stat">终场枚数 · 我方 / 对方<b id="final"></b></div>
+</aside></section>
+<div class="controls"><button id="toggle">播放</button><button id="reset">回到开局</button><input type="range" id="seek" min="0" max="120" step=".01" value="0" aria-label="回放时间">
+<span id="clock"></span><select id="speed" aria-label="速度"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option></select></div>
+<div id="events" aria-label="我方战术跳转"></div>
+<footer><p>回推只统计向己方区送棋的主任务。到达停车点计为完成，有推杆接触且本趟有新棋进入己方区才计为进区趟数。清场与补推单列。两车各自感知与决策，双方有效枚数仅供全场对照。相机采用合成轮廓检测，模拟了车体遮挡、漏检、延迟与底盘打滑。权重和纠偏选项只改变我方。</p></footer>
+</main>
+<script>
+const data=__DATA__;
+const el=id=>document.getElementById(id),ctx=el('arena').getContext('2d');
+let cfg=data.config;
+const phases={start:'等待发车',depart:'驶离发车区',bypass:'绕开中央棋堆',observe:'接近观察位',approach:'绕后就位',align:'对准推送轴线',push:'直线推送',retreat:'后退让位',search:'转向复查'};
+let run,playing=false,t=0,last=0,imageID=0,shown=null,mixed=false,duration=120;
+Object.assign(phases,{raid:'观察对方门区',release:'沿原路脱困',park:'停车'});
+const actions={push_score:'向己方推送',glance:'顺路查看门线',shuttle:'沿外侧绕后',attack_time:'时间触发进攻',attack_remaining:'余量触发进攻',raid:'侦察对方门区',push_clear:'清出对方棋子',recover:'准备补推',push_recover:'回收己方棋子',yield:'避让另一辆车',blocked:'路径受阻',no_clear:'无可清出目标',sidestep:'侧让并重新观察',interrupted:'中断推送',done_score:'完成回推',done_clear:'完成清场推送',done_recover:'完成补推'};
+const modes={camera:'视觉锁定 · 修正轨迹',blind:'目标进入近盲区 · 保持推送线',lost:'暂未匹配 · 等待复查',acquire:'确认目标',map:'对照组 · 仅按地图跟踪'};
+actions.threat='门线外发现己方棋子';
+actions.press='换位再抢';
+actions.reacquire='开局受阻 · 停稳重新找棋';
+actions.rescan='重新观察 · 更新路线';
+actions.flank='换侧找棋';
+actions.release='退出受阻推线';
+actions.recheck='检测重叠 · 停稳重拍';
+actions.rolling='行进中已确认棋群';
+const blockers={'Moving obstacle on route':'雷达发现通道被占','New piece in approach path':'绕后途中发现棋子','Protected piece on push line':'推送线经过受保护的棋子','No safe path to goal viewpoint':'到门区的路线受阻','Blocked outside lane':'外侧绕行通道受阻','Lost the lead disc while it should be visible':'相机未能确认目标','No confirmed contact target':'尚未确认接触目标'};
+function actionLabel([,name,info]){
+ if(name==='rescan'&&info==='Finished')return '终场前复查';
+ if(name==='rescan')return (stops[info]||blockers[info]||'路线需更新')+' · 重新找棋';
+ if(name==='blocked'||name==='interrupted')return blockers[info]||actions[name];
+ if(name==='yield')return info==='push'?'带棋让行':info==='retreat'?'后方有障碍':'通道被占 · 让行';
+ return actions[name];
+}
+actions.no_clear='未找到可行的清场路线';
+const stops={'No reachable target':'没有可达的推送目标','Approach blocked':'绕后通道受阻','Goal route blocked':'门区通道受阻','Target repeatedly lost':'多次中断推送','Insufficient time for approach and push':'剩余时间不足','Insufficient time for a push':'剩余时间不足','Target moved or occluded':'目标移动或被遮挡','Obstacle behind vehicle':'后方有障碍','Finished':'本轮任务结束','Lost during alignment':'对准时丢失目标','Unable to confirm alignment':'未能确认对准'};
+function camera(v){
+ if(shown===v)return;shown=v;
+ const k=++imageID,pic=new Image(),g=el('sensor').getContext('2d');
+ pic.onload=()=>{
+  if(k!==imageID)return;
+  g.imageSmoothingEnabled=false;g.drawImage(pic,0,0,640,360);
+  const img=g.getImageData(0,0,640,360);
+  for(let i=0;i<img.data.length;i+=4)if(img.data[i]===90){img.data[i]=220;img.data[i+1]=70;img.data[i+2]=53}
+  g.putImageData(img,0,0);
+  g.strokeStyle='#42e6bc';g.lineWidth=1.8;
+  for(const [x,y,u,w] of v[2])g.strokeRect(640*x/cfg.image_size[0],360*y/cfg.image_size[1],640*(u-x)/cfg.image_size[0],360*(w-y)/cfg.image_size[1]);
+ };
+ pic.src='data:image/png;base64,'+v[3]
+}
+function line(points,color,width,dashed=false){
+ ctx.beginPath(); for(let [x,y] of points)ctx.lineTo(x,y);
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dashed?[.022,.018]:[]);ctx.stroke();ctx.setLineDash([]);
+}
+function circle(x,y,r,fill,stroke,width=.004){
+ ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke()}
+}
+function car(pose,enemy){
+ ctx.save();ctx.translate(pose[0],pose[1]);ctx.rotate(pose[2]);
+ circle(-.025,0,.118,enemy?'#854284':'#24444b','#133036');
+ for(let j=0;j<3;j++){ctx.save();ctx.rotate(j*2*Math.PI/3);ctx.fillStyle='#0c242b';ctx.fillRect(.11,-.029,.026,.058);ctx.restore()}
+ line([[.01,0],[cfg.bar_x,0]],'#ffb447',.012);
+ const half=cfg.bar_width/2,mid=cfg.center_width/2,front=cfg.bar_x-.008;
+ line([[front,-half],[front,half]],'#26363e',.022);
+ line([[front,-mid],[front,mid]],'#e08517',.016);
+ if(cfg.side_rod_length)for(const sign of [-1,1]){
+   line([[front,sign*mid],[front,sign*half]],'#ffc344',.016);
+   line([[front,sign*mid],[front,sign*(mid+.005)]],'#344452',.019);
+ }
+ circle(-.03,0,.046,(el('team').value==='red')!==enemy?'#e24b3c':'#fff','#203a43',.006);
+ ctx.restore()
+}
+function draw(){
+ const red=el('team').value==='red',f=run.frames;
+ let i=0;while(i+1<f.length&&f[i+1][0]<=t)i++;
+ let [time,phase,truth,num,score,actual,vi,estimate,mode,shift,locks,opponent,theirs,radar,theirPhase]=f[i], plan=run.plans[num-1];
+ let world=el('layer').value==='world',pose=world?truth:estimate,v=run.views[vi];
+ el('velocity').textContent=world?f[i][17].toFixed(2)+' m/s':'—';
+ el('carry').textContent=world?f[i][15]+' / '+f[i][16]+' 枚':'—';
+ camera(v);el('seen').textContent=v[1].length+' 枚';el('shift').textContent=shift.toFixed(1)+' mm';
+ el('locks').textContent=locks;el('mode').textContent=modes[mode]||'检测可见棋子';
+ ctx.setTransform(400,0,0,-400,0,800);ctx.fillStyle='#e6ede9';ctx.fillRect(0,0,3,2);
+ for(let j=1;j<12;j++)line([[j/4,0],[j/4,2]],'#d6e0dc',.002);
+ for(let j=1;j<8;j++)line([[0,j/4],[3,j/4]],'#d6e0dc',.002);
+ ctx.fillStyle='#f8cdc2';ctx.fillRect(0,.7,.4,.6);ctx.fillRect(0,0,.3,.3);
+ ctx.fillStyle='#b9d4ec';ctx.fillRect(2.6,.7,.4,.6);ctx.fillRect(2.7,1.7,.3,.3);
+ line([[1.2,.7],[1.8,.7],[1.8,1.3],[1.2,1.3],[1.2,.7]],'#748e89',.004,true);
+ ctx.save();ctx.translate(estimate[0],estimate[1]);ctx.rotate(estimate[2]);
+ ctx.beginPath();ctx.moveTo(.33,-.25);ctx.lineTo(1.068,-.78);ctx.lineTo(1.068,.78);ctx.lineTo(.33,.25);
+ ctx.closePath();ctx.fillStyle='#38a28726';ctx.fill();ctx.strokeStyle='#60b7a3';ctx.lineWidth=.004;ctx.stroke();ctx.restore();
+ line(f.slice(0,i+1).map(a=>a[7]),'#1e9587',.009);
+ if(world)line(f.slice(0,i+1).map(a=>a[2]),'#44526d',.005,true);
+ if(world&&!mixed)line(f.slice(0,i+1).map(a=>a[11]),'#85428490',.006,true);
+ if(phase==='push'&&plan)line([plan.stage,plan.aim],'#ca7619',.007,true);
+ if(world)actual.forEach(([x,y],j)=>{
+   const isRed=run.colors[j]==='red',own=isRed===red,gx=red?x:3-x,r=cfg.piece_radius;
+   if(own&&gx>r&&gx<.4-r&&y>.7+r&&y<1.3-r)circle(x,y,r+.008,'#218577');
+   if(!own&&3-gx>r&&3-gx<.4-r&&y>.7+r&&y<1.3-r)circle(x,y,r+.008,'#854284');
+   circle(x,y,r,isRed?'#cb4335':'#fff','#2b4249');
+ });
+ v[1].forEach(([x,y,isRed])=>{
+   circle(x,y,cfg.piece_radius,world?'transparent':(isRed?'#cb4335':'#fff'),world?'#188472':'#203d48',.005);
+ });
+ if(world&&!mixed)car(opponent,true);
+ else if(radar.length)circle(...radar,.13,'#85428430','#854284');
+ car(pose,false);
+ el('number').textContent=world?score+' / '+theirs:'—';el('phase').textContent=i===f.length-1?(mixed?'复测结束':'时间到'):phases[phase];
+ const end=f[f.length-1];
+ el('final').textContent=world?end[4]+' / '+end[12]:'—';
+ el('accuracy').textContent=world&&run.errors.length?run.errors[0].toFixed(1)+' mm':'—';
+ el('rival').textContent=mixed?'单车复测':world?(t===duration?'决策至 '+run.opponent_end.toFixed(1)+' s':phases[theirPhase]):radar.length?'检测到障碍':'未观测到';
+ const lastAction=run.events.filter(x=>x[0]<=t).slice(-1)[0];
+ el('tactic').textContent=(!mixed&&t===duration)?'决策至 '+run.ended.toFixed(1)+' s':phase==='park'?(stops[run.reason]||'已停稳'):lastAction?actionLabel(lastAction):'寻找棋群';
+ el('tactic').title=phase==='park'?run.reason:'';
+ for(const btn of el('events').children)btn.classList.toggle('active',!!lastAction&&+btn.dataset.time===lastAction[0]);
+ el('selected').textContent=plan?plan.own+' / '+plan.n:'—';
+ const events=run.events.filter(x=>x[0]<=t);
+ const started=events.filter(x=>x[1]==='push_score').length,done=events.filter(x=>x[1]==='done_score').length;
+ el('pushes').textContent=done+' / '+started+' 趟';
+ let index=-1,loaded=0,cleared=0;
+ for(const [,name] of events){
+  if(name.startsWith('push_'))index++;
+  if(name==='done_score'&&run.plans[index].delivered)loaded++;
+  if(name==='done_clear')cleared+=run.plans[index].ejected;
+ }
+ el('loaded').textContent=world?loaded+' 趟':'—';
+ el('cleared').textContent=world?cleared+' 枚':'—';
+ el('bumps').textContent=run.contacts.filter(x=>x<=t).length;
+ el('clock').textContent=t.toFixed(mixed?2:1)+' / '+(mixed?duration.toFixed(2):duration)+' s';el('seek').value=t;
+}
+function load(){
+ const previous=mixed;
+ mixed=el('seed').value==='mixed';
+ if(previous!==mixed){
+   play(false);t=0;el('speed').value=mixed?'1':'4';
+   if(mixed){savedProfile=el('profile').value;savedWeight=el('weight').value}
+   el('profile').value=mixed?'race-':savedProfile;
+   el('weight').value=mixed?'0.8':savedWeight;
+ }
+ el('profile').disabled=el('weight').disabled=mixed;
+ el('subtitle').textContent=mixed?'对方门区　/　单车混色清场复测':'3 × 2 米赛场　/　双方开局棋位未知';
+ el('example').textContent=mixed?'回到双车比赛':'看混色清场';
+ const profile=mixed?'race-':el('profile').value;
+ cfg=profile?data.config:data.standard;
+ run=mixed?data.examples[el('team').value]:data.results[profile+el('team').value+el('weight').value+el('seed').value];
+ duration=run.frames[run.frames.length-1][0];el('seek').max=duration;t=Math.min(t,duration);
+ el('notes').textContent=mixed?'单车复测 · 复现旧版第 53.24 秒识别的两枚对方棋和一枚己方棋。场景从对方门前开始，进攻条件已满足。棋位只提供给模拟相机和物理引擎。':'深青车为我方，紫车为对方。绿色扇区表示相机工作范围。切到车载观测，仅显示当前识别的棋子和激光估计的障碍位置。';
+ el('width').textContent='推杆 '+(cfg.bar_width*1000).toFixed(2)+' mm'+
+   (profile?'　左右各延长 '+Math.round(cfg.side_rod_length*1000)+' mm':'　原始宽度');
+ el('spec').textContent='仿真上限　空驶 '+cfg.travel_speed.toFixed(2)+' m/s　推送 '+cfg.push_speed.toFixed(2)+' m/s';
+ const peak=run.frames[run.frames.length-1][16];
+ const hit=run.frames.find(x=>x[15]===peak);
+ el('jump').textContent=peak?'看同时推 '+peak+' 枚　↗':'本局未接触';
+ el('jump').disabled=!peak;
+ el('jump').onclick=()=>{play(false);el('layer').value='world';t=hit[0];draw()};
+ let xy=[];for(const a of run.frames){
+   if(!a.expanded){for(const [i,x,y] of a[5])xy[i]=[x/1000,y/1000];a[5]=xy.slice();a.expanded=true}
+ }
+ el('events').replaceChildren();
+ for(const [when,name,info] of run.events){
+  const btn=document.createElement('button');btn.textContent=when.toFixed(1)+' s  '+actionLabel([when,name,info]);
+  btn.dataset.time=when;btn.onclick=()=>{play(false);t=Math.min(duration,when+.04);draw()};
+  if(name.startsWith('attack_'))btn.title='估计两门外剩余 '+info+' 枚';
+  if(name==='push_clear'||name==='done_clear')btn.className='clear';
+  if(name==='rolling')btn.title='接近时多帧确认 '+info+' 枚，继续核对推送线';
+  if(name==='interrupted'||name==='blocked')btn.title=actions[name]+' · '+(blockers[info]||info);
+  if(name==='glance')btn.title='取像时车心离己方端墙 '+Math.round(info*100)+' cm';
+  el('events').appendChild(btn)
+ }
+ draw()
+}
+function play(v){playing=v;el('toggle').textContent=v?'暂停':'播放';last=performance.now()}
+let lastGame='-4',savedProfile='race-',savedWeight='0.8';
+el('example').onclick=()=>{if(!mixed)lastGame=el('seed').value;el('seed').value=mixed?lastGame:'mixed';load();if(mixed)play(true)};
+el('toggle').onclick=()=>{if(t>=duration)t=0;play(!playing)};
+el('reset').onclick=()=>{play(false);t=0;draw()};
+el('seek').oninput=e=>{play(false);t=+e.target.value;draw()};
+el('team').onchange=el('weight').onchange=el('seed').onchange=el('profile').onchange=load;
+el('layer').onchange=draw;
+function tick(now){if(playing){t=Math.min(duration,t+(now-last)*.001*el('speed').value);last=now;draw();if(t>=duration)play(false)}requestAnimationFrame(tick)}
+load();requestAnimationFrame(tick)
+</script></body></html>

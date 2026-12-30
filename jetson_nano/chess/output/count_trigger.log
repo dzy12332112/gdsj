@@ -1,0 +1,5 @@
+duel red seed=0 score=1:0 separation=0.447m bumper_ticks=0
+red [(22.64, 'push_score', 4), (43.96, 'patrol', 1), (46.04, 'attack_remaining', 31), (64.76, 'raid', 1), (71.28, 'push_clear', 1), (103.64, 'patrol', 2)] Finished
+white [(22.8, 'push_score', 6), (44.6, 'patrol', 1), (52.6, 'attack_time', 31), (71.48, 'raid', 1), (88.36, 'blocked', 'New piece in approach path'), (89.32, 'blocked', 'No safe path to goal viewpoint')] Goal route blocked
+red seed=0 120.00s sweeps=2 selected=5 own=3 inside=1 nonpush_contacts=0 first_seen=0.28 locks=87 contact_mm=0.3,9.1 Finished
+red {'rival_inside': 0, 'bumper_ticks': 0, 'trials': 1, 'pushes': 2, 'reached': 1, 'own_inside': 1, 'touched_before': 0} mean contact mm 4.71

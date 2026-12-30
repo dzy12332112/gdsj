@@ -1,0 +1,32 @@
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5304, "completed": 2, "contacts": 1, "ejected": 0, "first_s": 9.16, "glances": 2, "inside": 5, "loaded": 2, "multi_s": 9.48, "own_trips": 2, "peak": 4, "prep_s": 6.56, "pushes": 5, "race": true, "raids": 1, "reason": "Insufficient time for a push", "recover": 0, "rival": 2, "rolling": 0, "seed": 0, "still_s": 47.4, "team": "red", "yields": 5}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.6011, "completed": 1, "contacts": 4, "ejected": 0, "first_s": 9.32, "glances": 1, "inside": 3, "loaded": 1, "multi_s": 6.44, "own_trips": 1, "peak": 4, "prep_s": 1.88, "pushes": 2, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 2, "rolling": 0, "seed": 0, "still_s": 13.16, "team": "white", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.544, "completed": 2, "contacts": 5, "ejected": 0, "first_s": 9.48, "glances": 2, "inside": 4, "loaded": 2, "multi_s": 11.32, "own_trips": 2, "peak": 4, "prep_s": 6.24, "pushes": 4, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 4, "rolling": 0, "seed": 1, "still_s": 34.08, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5524, "completed": 3, "contacts": 6, "ejected": 0, "first_s": 9.8, "glances": 3, "inside": 6, "loaded": 3, "multi_s": 13.84, "own_trips": 2, "peak": 4, "prep_s": 7.16, "pushes": 4, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 7, "rolling": 0, "seed": 1, "still_s": 30.08, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.612, "completed": 2, "contacts": 5, "ejected": 0, "first_s": 9.0, "glances": 2, "inside": 3, "loaded": 2, "multi_s": 9.16, "own_trips": 2, "peak": 4, "prep_s": 4.72, "pushes": 3, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 3, "rolling": 0, "seed": 2, "still_s": 24.32, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5762, "completed": 3, "contacts": 4, "ejected": 0, "first_s": 9.64, "glances": 3, "inside": 4, "loaded": 3, "multi_s": 13.24, "own_trips": 3, "peak": 5, "prep_s": 2.68, "pushes": 3, "race": true, "raids": 1, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 0, "seed": 2, "still_s": 24.48, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5821, "completed": 1, "contacts": 1, "ejected": 0, "first_s": 9.16, "glances": 1, "inside": 3, "loaded": 1, "multi_s": 5.12, "own_trips": 1, "peak": 4, "prep_s": 1.84, "pushes": 2, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 0, "rolling": 0, "seed": 3, "still_s": 22.72, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5981, "completed": 2, "contacts": 2, "ejected": 0, "first_s": 9.32, "glances": 2, "inside": 4, "loaded": 2, "multi_s": 8.84, "own_trips": 2, "peak": 4, "prep_s": 2.0, "pushes": 2, "race": true, "raids": 1, "reason": "No reachable target", "recover": 0, "rival": 3, "rolling": 0, "seed": 3, "still_s": 65.08, "team": "white", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5795, "completed": 3, "contacts": 2, "ejected": 0, "first_s": 9.4, "glances": 3, "inside": 7, "loaded": 3, "multi_s": 13.04, "own_trips": 3, "peak": 4, "prep_s": 7.56, "pushes": 3, "race": true, "raids": 1, "reason": "Finished", "recover": 0, "rival": 3, "rolling": 0, "seed": 4, "still_s": 52.08, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5932, "completed": 2, "contacts": 1, "ejected": 0, "first_s": 9.28, "glances": 2, "inside": 4, "loaded": 2, "multi_s": 8.68, "own_trips": 2, "peak": 4, "prep_s": 1.84, "pushes": 2, "race": true, "raids": 1, "reason": "No reachable target", "recover": 0, "rival": 6, "rolling": 0, "seed": 4, "still_s": 24.88, "team": "white", "yields": 1}
+race 10 games
+first_s mean 9.356, min 9.000, max 9.800
+pushes mean 3.000, min 2.000, max 5.000
+peak mean 4.100, min 4.000, max 5.000
+multi_s mean 9.916, min 5.120, max 13.840
+inside mean 4.300, min 3.000, max 7.000
+rival mean 3.100, min 0.000, max 7.000
+contacts mean 3.100, min 1.000, max 6.000
+closest_m mean 0.577, min 0.530, max 0.612
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 2.100, min 1.000, max 5.000
+completed mean 2.100, min 1.000, max 3.000
+loaded mean 2.100, min 1.000, max 3.000
+own_trips mean 2.000, min 1.000, max 3.000
+glances mean 2.100, min 1.000, max 3.000
+clear mean 0.000, min 0.000, max 0.000
+recover mean 0.000, min 0.000, max 0.000
+prep_s mean 4.248, min 1.840, max 7.560
+still_s mean 33.828, min 13.160, max 65.080
+rolling mean 0.000, min 0.000, max 0.000
+raids mean 0.500, min 0.000, max 1.000
+ejected mean 0.000, min 0.000, max 0.000

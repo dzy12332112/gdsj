@@ -10,6 +10,7 @@
 /src/omni_navigation/maps/mapping_*.yaml
 /src/omni_navigation/maps/mapping_*.pgm
 /logs/*
+/camera_recordings/
 !/logs/history/
 __pycache__/
 *.py[cod]

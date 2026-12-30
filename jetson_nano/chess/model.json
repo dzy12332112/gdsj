@@ -1,0 +1,11 @@
+{
+  "source": "train7/weights/last.pt",
+  "epoch": 38,
+  "date": "2026-12-28T22:54:25.522341",
+  "classes": [
+    "red",
+    "white"
+  ],
+  "weights_sha256": "e1541b0292e7938d714b3a5058cb5be763ecc90f7b655a201699228b6ec54f2b",
+  "onnx_sha256": "a7e3c5d7276e0c2bce37eede51da1694c53835c15dc0243df3d3d54071db6c7c"
+}

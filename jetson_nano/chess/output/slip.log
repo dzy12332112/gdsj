@@ -1,0 +1,8 @@
+red seed=0 49.86s sweeps=1 selected=4 own=3 inside=0 nonpush_contacts=0 first_seen=0.44 locks=72 contact_mm=21.6 Finished
+red seed=1 44.90s sweeps=1 selected=5 own=5 inside=1 nonpush_contacts=0 first_seen=0.76 locks=57 contact_mm=7.2 Finished
+red seed=2 50.66s sweeps=1 selected=6 own=5 inside=1 nonpush_contacts=0 first_seen=0.6 locks=77 contact_mm=35.9 Finished
+red {'trials': 3, 'pushes': 3, 'reached': 2, 'own_inside': 2, 'touched_before': 0} mean contact mm 21.56
+white seed=0 2.08s sweeps=0 selected=0 own=0 inside=0 nonpush_contacts=0 first_seen=0.76 locks=0 contact_mm=- Departure heading drift
+white seed=1 42.82s sweeps=1 selected=4 own=4 inside=1 nonpush_contacts=0 first_seen=0.76 locks=49 contact_mm=13.8 Finished
+white seed=2 45.46s sweeps=1 selected=6 own=5 inside=1 nonpush_contacts=0 first_seen=0.44 locks=69 contact_mm=17.5 Finished
+white {'trials': 3, 'pushes': 2, 'reached': 2, 'own_inside': 2, 'touched_before': 0} mean contact mm 15.65

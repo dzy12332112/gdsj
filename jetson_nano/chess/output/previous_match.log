@@ -1,0 +1,64 @@
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.448, "completed": 1, "contacts": 0, "ejected": 0, "first_s": 21.32, "glances": 1, "inside": 1, "loaded": 1, "multi_s": 1.84, "own_trips": 1, "peak": 2, "prep_s": 1.92, "pushes": 1, "race": false, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 2, "rolling": 1, "seed": 0, "still_s": 9.8, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4637, "completed": 1, "contacts": 2, "ejected": 0, "first_s": 21.88, "glances": 2, "inside": 0, "loaded": 1, "multi_s": 14.84, "own_trips": 1, "peak": 2, "prep_s": 3.64, "pushes": 2, "race": false, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 0, "seed": 0, "still_s": 13.04, "team": "white", "yields": 1}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4355, "completed": 1, "contacts": 1, "ejected": 1, "first_s": 22.36, "glances": 1, "inside": 1, "loaded": 1, "multi_s": 2.04, "own_trips": 1, "peak": 2, "prep_s": 8.24, "pushes": 3, "race": false, "raids": 1, "reason": "Insufficient time for approach and push", "recover": 0, "rival": 0, "rolling": 0, "seed": 1, "still_s": 18.56, "team": "red", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4698, "completed": 2, "contacts": 1, "ejected": 0, "first_s": 22.6, "glances": 2, "inside": 1, "loaded": 2, "multi_s": 7.48, "own_trips": 1, "peak": 2, "prep_s": 6.08, "pushes": 2, "race": false, "raids": 0, "reason": "Insufficient time for approach and push", "recover": 0, "rival": 1, "rolling": 0, "seed": 1, "still_s": 15.88, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.4806, "completed": 1, "contacts": 8, "ejected": 1, "first_s": 21.32, "glances": 1, "inside": 0, "loaded": 1, "multi_s": 7.84, "own_trips": 0, "peak": 2, "prep_s": 6.68, "pushes": 4, "race": false, "raids": 1, "reason": "No reachable target", "recover": 0, "rival": 0, "rolling": 1, "seed": 2, "still_s": 19.2, "team": "red", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4665, "completed": 1, "contacts": 7, "ejected": 0, "first_s": 21.72, "glances": 1, "inside": 0, "loaded": 1, "multi_s": 2.32, "own_trips": 0, "peak": 2, "prep_s": 4.52, "pushes": 3, "race": false, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 0, "seed": 2, "still_s": 13.0, "team": "white", "yields": 2}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4438, "completed": 1, "contacts": 2, "ejected": 0, "first_s": 23.08, "glances": 1, "inside": 1, "loaded": 1, "multi_s": 1.36, "own_trips": 1, "peak": 2, "prep_s": 2.4, "pushes": 2, "race": false, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 1, "seed": 3, "still_s": 10.28, "team": "red", "yields": 0}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5014, "completed": 1, "contacts": 0, "ejected": 0, "first_s": 22.56, "glances": 1, "inside": 1, "loaded": 1, "multi_s": 2.6, "own_trips": 1, "peak": 2, "prep_s": 3.56, "pushes": 1, "race": false, "raids": 0, "reason": "Approach blocked", "recover": 0, "rival": 1, "rolling": 0, "seed": 3, "still_s": 11.6, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4341, "completed": 0, "contacts": 1, "ejected": 0, "first_s": 21.88, "glances": 0, "inside": 0, "loaded": 0, "multi_s": 1.0, "own_trips": 0, "peak": 2, "prep_s": 4.76, "pushes": 4, "race": false, "raids": 0, "reason": "Target repeatedly lost", "recover": 0, "rival": 0, "rolling": 0, "seed": 4, "still_s": 10.44, "team": "red", "yields": 4}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.4977, "completed": 1, "contacts": 9, "ejected": 0, "first_s": 22.8, "glances": 1, "inside": 0, "loaded": 1, "multi_s": 7.08, "own_trips": 0, "peak": 2, "prep_s": 3.76, "pushes": 2, "race": false, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 0, "seed": 4, "still_s": 11.56, "team": "white", "yields": 1}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5336, "completed": 2, "contacts": 16, "ejected": 0, "first_s": 8.68, "glances": 2, "inside": 4, "loaded": 2, "multi_s": 11.76, "own_trips": 2, "peak": 5, "prep_s": 6.04, "pushes": 5, "race": true, "raids": 0, "reason": "Approach blocked", "recover": 0, "rival": 4, "rolling": 5, "seed": 0, "still_s": 28.24, "team": "red", "yields": 9}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5323, "completed": 1, "contacts": 2, "ejected": 0, "first_s": 8.48, "glances": 2, "inside": 3, "loaded": 1, "multi_s": 8.08, "own_trips": 1, "peak": 5, "prep_s": 0.84, "pushes": 4, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 2, "rolling": 4, "seed": 0, "still_s": 15.0, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5893, "completed": 2, "contacts": 2, "ejected": 0, "first_s": 8.76, "glances": 2, "inside": 1, "loaded": 2, "multi_s": 8.92, "own_trips": 2, "peak": 5, "prep_s": 3.2, "pushes": 6, "race": true, "raids": 1, "reason": "Target repeatedly lost", "recover": 0, "rival": 4, "rolling": 6, "seed": 1, "still_s": 22.44, "team": "red", "yields": 3}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5558, "completed": 2, "contacts": 11, "ejected": 3, "first_s": 9.32, "glances": 2, "inside": 2, "loaded": 2, "multi_s": 10.56, "own_trips": 1, "peak": 5, "prep_s": 2.24, "pushes": 4, "race": true, "raids": 1, "reason": "No reachable target", "recover": 0, "rival": 1, "rolling": 3, "seed": 1, "still_s": 21.76, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5551, "completed": 2, "contacts": 0, "ejected": 0, "first_s": 8.92, "glances": 2, "inside": 3, "loaded": 2, "multi_s": 9.52, "own_trips": 2, "peak": 4, "prep_s": 1.72, "pushes": 5, "race": true, "raids": 0, "reason": "No reachable target", "recover": 0, "rival": 5, "rolling": 5, "seed": 2, "still_s": 22.4, "team": "red", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5831, "completed": 2, "contacts": 2, "ejected": 0, "first_s": 9.12, "glances": 2, "inside": 4, "loaded": 2, "multi_s": 8.84, "own_trips": 2, "peak": 4, "prep_s": 3.44, "pushes": 2, "race": true, "raids": 0, "reason": "Approach blocked", "recover": 0, "rival": 4, "rolling": 2, "seed": 2, "still_s": 21.0, "team": "white", "yields": 5}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5371, "completed": 3, "contacts": 7, "ejected": 2, "first_s": 8.44, "glances": 3, "inside": 8, "loaded": 3, "multi_s": 16.0, "own_trips": 3, "peak": 5, "prep_s": 2.92, "pushes": 6, "race": true, "raids": 2, "reason": "No reachable target", "recover": 0, "rival": 4, "rolling": 4, "seed": 3, "still_s": 32.0, "team": "red", "yields": 5}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.53, "completed": 3, "contacts": 6, "ejected": 4, "first_s": 8.48, "glances": 3, "inside": 7, "loaded": 3, "multi_s": 15.08, "own_trips": 3, "peak": 5, "prep_s": 3.28, "pushes": 6, "race": true, "raids": 2, "reason": "No reachable target", "recover": 0, "rival": 2, "rolling": 4, "seed": 3, "still_s": 30.24, "team": "white", "yields": 3}
+{"bumper_ticks": 0, "clear": 0, "closest_m": 0.5367, "completed": 2, "contacts": 1, "ejected": 0, "first_s": 8.92, "glances": 2, "inside": 3, "loaded": 2, "multi_s": 9.4, "own_trips": 1, "peak": 4, "prep_s": 2.36, "pushes": 2, "race": true, "raids": 0, "reason": "Approach blocked", "recover": 0, "rival": 2, "rolling": 2, "seed": 4, "still_s": 13.8, "team": "red", "yields": 5}
+{"bumper_ticks": 0, "clear": 1, "closest_m": 0.5449, "completed": 2, "contacts": 5, "ejected": 4, "first_s": 9.0, "glances": 2, "inside": 2, "loaded": 2, "multi_s": 11.48, "own_trips": 2, "peak": 4, "prep_s": 3.88, "pushes": 4, "race": true, "raids": 2, "reason": "No reachable target", "recover": 0, "rival": 2, "rolling": 2, "seed": 4, "still_s": 22.52, "team": "white", "yields": 3}
+standard 10 games
+first_s mean 22.152, min 21.320, max 23.080
+pushes mean 2.400, min 1.000, max 4.000
+peak mean 2.000, min 2.000, max 2.000
+multi_s mean 4.840, min 1.000, max 14.840
+inside mean 0.500, min 0.000, max 1.000
+rival mean 0.800, min 0.000, max 2.000
+contacts mean 3.100, min 0.000, max 9.000
+closest_m mean 0.464, min 0.434, max 0.501
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 1.800, min 0.000, max 4.000
+completed mean 1.000, min 0.000, max 2.000
+loaded mean 1.000, min 0.000, max 2.000
+own_trips mean 0.600, min 0.000, max 1.000
+glances mean 1.100, min 0.000, max 2.000
+clear mean 0.200, min 0.000, max 1.000
+recover mean 0.000, min 0.000, max 0.000
+prep_s mean 4.556, min 1.920, max 8.240
+still_s mean 13.336, min 9.800, max 19.200
+rolling mean 0.300, min 0.000, max 1.000
+raids mean 0.200, min 0.000, max 1.000
+ejected mean 0.200, min 0.000, max 1.000
+race 10 games
+first_s mean 8.812, min 8.440, max 9.320
+pushes mean 4.400, min 2.000, max 6.000
+peak mean 4.600, min 4.000, max 5.000
+multi_s mean 10.964, min 8.080, max 16.000
+inside mean 3.700, min 1.000, max 8.000
+rival mean 3.000, min 1.000, max 5.000
+contacts mean 5.200, min 0.000, max 16.000
+closest_m mean 0.550, min 0.530, max 0.589
+bumper_ticks mean 0.000, min 0.000, max 0.000
+yields mean 4.200, min 3.000, max 9.000
+completed mean 2.100, min 1.000, max 3.000
+loaded mean 2.100, min 1.000, max 3.000
+own_trips mean 1.900, min 1.000, max 3.000
+glances mean 2.200, min 2.000, max 3.000
+clear mean 0.400, min 0.000, max 1.000
+recover mean 0.000, min 0.000, max 0.000
+prep_s mean 2.992, min 0.840, max 6.040
+still_s mean 22.940, min 13.800, max 32.000
+rolling mean 3.700, min 2.000, max 6.000
+raids mean 0.800, min 0.000, max 2.000
+ejected mean 1.300, min 0.000, max 4.000

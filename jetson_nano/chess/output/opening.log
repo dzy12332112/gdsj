@@ -1,0 +1,22 @@
+red seed=0 38.98s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=0 first_seen=0.28 locks=49 contact_mm=3.5 Finished
+red seed=1 41.02s sweeps=1 selected=4 own=4 inside=1 nonpush_contacts=0 first_seen=0.6 locks=56 contact_mm=5.0 Finished
+red seed=2 40.30s sweeps=1 selected=6 own=4 inside=1 nonpush_contacts=0 first_seen=0.6 locks=52 contact_mm=4.0 Finished
+red seed=3 39.70s sweeps=1 selected=6 own=4 inside=0 nonpush_contacts=0 first_seen=0.6 locks=51 contact_mm=3.9 Finished
+red seed=4 41.54s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=0 first_seen=0.44 locks=60 contact_mm=5.7 Finished
+red seed=5 39.50s sweeps=1 selected=6 own=5 inside=1 nonpush_contacts=0 first_seen=0.44 locks=49 contact_mm=2.1 Finished
+red seed=6 39.50s sweeps=1 selected=6 own=6 inside=0 nonpush_contacts=0 first_seen=0.76 locks=53 contact_mm=2.8 Finished
+red seed=7 41.54s sweeps=1 selected=6 own=5 inside=1 nonpush_contacts=0 first_seen=0.92 locks=61 contact_mm=1.9 Finished
+red seed=8 39.50s sweeps=1 selected=4 own=4 inside=1 nonpush_contacts=0 first_seen=0.44 locks=48 contact_mm=3.6 Finished
+red seed=9 40.06s sweeps=1 selected=7 own=5 inside=1 nonpush_contacts=0 first_seen=0.6 locks=55 contact_mm=4.3 Finished
+red {'trials': 10, 'pushes': 10, 'reached': 8, 'own_inside': 8, 'touched_before': 0} mean contact mm 3.67
+white seed=0 40.54s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.6 locks=57 contact_mm=6.6 Finished
+white seed=1 40.18s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=0 first_seen=0.6 locks=50 contact_mm=17.6 Finished
+white seed=2 40.86s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.44 locks=56 contact_mm=12.4 Finished
+white seed=3 40.82s sweeps=1 selected=7 own=6 inside=2 nonpush_contacts=0 first_seen=0.92 locks=54 contact_mm=5.7 Finished
+white seed=4 40.78s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=0 first_seen=0.6 locks=58 contact_mm=10.7 Finished
+white seed=5 40.58s sweeps=1 selected=7 own=5 inside=1 nonpush_contacts=0 first_seen=0.6 locks=56 contact_mm=4.5 Finished
+white seed=6 40.82s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.44 locks=59 contact_mm=1.9 Finished
+white seed=7 39.82s sweeps=1 selected=7 own=4 inside=0 nonpush_contacts=0 first_seen=0.76 locks=53 contact_mm=18.5 Finished
+white seed=8 39.22s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.44 locks=45 contact_mm=6.4 Finished
+white seed=9 40.46s sweeps=1 selected=6 own=5 inside=1 nonpush_contacts=0 first_seen=0.6 locks=57 contact_mm=2.2 Finished
+white {'trials': 10, 'pushes': 10, 'reached': 9, 'own_inside': 14, 'touched_before': 0} mean contact mm 8.64

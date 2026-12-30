@@ -1,0 +1,12 @@
+red seed=0 102.66s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=1 first_seen=0.28 locks=49 contact_mm=3.5 Insufficient time for approach and push
+red seed=1 115.44s sweeps=2 selected=5 own=5 inside=2 nonpush_contacts=0 first_seen=0.6 locks=76 contact_mm=5.0,11.6 Insufficient time for approach and push
+red seed=2 104.34s sweeps=1 selected=6 own=4 inside=1 nonpush_contacts=1 first_seen=0.6 locks=52 contact_mm=4.0 Insufficient time for approach and push
+red seed=3 102.86s sweeps=1 selected=6 own=4 inside=0 nonpush_contacts=1 first_seen=0.6 locks=51 contact_mm=3.9 Insufficient time for approach and push
+red seed=4 104.30s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=1 first_seen=0.44 locks=60 contact_mm=5.7 Insufficient time for approach and push
+red {'trials': 5, 'pushes': 6, 'reached': 4, 'own_inside': 5, 'touched_before': 4} mean contact mm 5.61
+white seed=0 103.54s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.6 locks=57 contact_mm=6.6 Insufficient time for approach and push
+white seed=1 103.42s sweeps=1 selected=5 own=4 inside=1 nonpush_contacts=0 first_seen=0.6 locks=50 contact_mm=17.6 Insufficient time for approach and push
+white seed=2 103.90s sweeps=1 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.44 locks=56 contact_mm=12.4 Insufficient time for approach and push
+white seed=3 104.02s sweeps=1 selected=7 own=6 inside=2 nonpush_contacts=0 first_seen=0.92 locks=54 contact_mm=5.7 No reachable target
+white seed=4 115.20s sweeps=2 selected=6 own=5 inside=2 nonpush_contacts=0 first_seen=0.6 locks=74 contact_mm=10.7,24.1 Insufficient time for approach and push
+white {'trials': 5, 'pushes': 6, 'reached': 5, 'own_inside': 9, 'touched_before': 0} mean contact mm 12.86

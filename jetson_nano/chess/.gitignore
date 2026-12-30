@@ -1,0 +1,9 @@
+/tmp/
+/camera.json
+/intrinsics.json
+/*.engine
+/engine.json
+/*.onnx
+/captures/
+/*.zip
+/training_n/

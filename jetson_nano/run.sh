@@ -115,4 +115,8 @@ if [[ $mode == nav-check ]]; then
   echo "Ports present: base=$BASE_PORT laser=$LASER_PORT. Feedback not checked."
   exit 0
 fi
-exec roslaunch omni_chassis robot.launch mode:="$mode" map:="$map"
+launch_args=()
+if [[ $mode == amcl && -n ${CHESS_MASTER_PORT:-} ]]; then
+  launch_args=(-p "$CHESS_MASTER_PORT")
+fi
+exec roslaunch "${launch_args[@]}" omni_chassis robot.launch mode:="$mode" map:="$map"
