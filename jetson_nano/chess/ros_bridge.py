@@ -16,6 +16,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '../src/omni_navigation/scripts'))
 now = getattr(time, 'monotonic', lambda: os.times()[4])
 
+# AMCL-only startup has no move_base planner to generate a recovery command.
+# A short, bounded crawl lets the laser see a different slice of the perimeter
+# when the seeded pose is still weakly matched.  The chassis watchdog still
+# requires repeated commands, so the burst is republished at 25 Hz.
+ALIGN_EXPLORE_SPEED = .30
+ALIGN_EXPLORE_TIME = 1.0
+ALIGN_EXPLORE_PERIOD = .04
+
 
 def require(condition, why):
     if not condition:
@@ -251,13 +259,29 @@ class Bridge(object):
 
 def initialize_pitch(x, y, yaw):
     import rospy
-    from geometry_msgs.msg import PoseWithCovarianceStamped
+    from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
     from std_msgs.msg import String
 
     rospy.init_node('pitch_start', anonymous=True)
     pub = rospy.Publisher('/initialpose', PoseWithCovarianceStamped, queue_size=1)
+    cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1, tcp_nodelay=True)
     sent = False
     previous = None
+    explore_started = None
+
+    def zero():
+        cmd_pub.publish(Twist())
+
+    def crawl():
+        # Keep each individual burst below the MCU command watchdog timeout.
+        command = Twist()
+        command.linear.x = ALIGN_EXPLORE_SPEED
+        end = now() + .16
+        while not rospy.is_shutdown() and now() < end:
+            cmd_pub.publish(command)
+            time.sleep(ALIGN_EXPLORE_PERIOD)
+        zero()
+
     while not rospy.is_shutdown():
         status = rospy.wait_for_message('/navigation/status', String, timeout=15.).data
         require(status.startswith('amcl | '), 'Expected AMCL mode')
@@ -278,11 +302,25 @@ def initialize_pitch(x, y, yaw):
             pub.publish(seed)
             sent = True
         elif status.startswith('amcl | READY |') and 'limited start' not in status:
+            zero()
             try:
                 check_status(status, False)
             except RuntimeError:
                 continue
             return
+        elif sent and status.startswith('amcl | check laser/map alignment'):
+            # Only move while the sensor stream itself is healthy.  An
+            # invalid/stale scan is a hard stop, never a reason to crawl.
+            if explore_started is None:
+                explore_started = now()
+            if now() - explore_started < ALIGN_EXPLORE_TIME:
+                crawl()
+            else:
+                zero()
+        else:
+            explore_started = None
+            zero()
+    zero()
     raise RuntimeError('ROS stopped during localization')
 
 

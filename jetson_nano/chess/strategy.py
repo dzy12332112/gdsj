@@ -8,6 +8,7 @@ Piece = namedtuple('Piece', 'xy color')
 Plan = namedtuple('Plan', 'group own aim stage stop yaw value route incidental forecast task')
 Plan.__new__.__defaults__ = ('score',)
 CENTER = (1.50, 1.00)
+WING_RETURN_STANDOFF = .65
 
 
 def add(p, v, t=1.):
@@ -41,6 +42,10 @@ def to_map(xy, pose):
 
 def pushrod_support(side, cfg, margin=0.):
     """Whether a local lateral coordinate can be driven by the installed rods."""
+    if cfg.get('pushrod_mode') == 'side_wings':
+        # A disc must fit entirely between the plates. A glancing tip contact
+        # can scatter a neighbour, but is never a planned pickup.
+        return abs(side) <= cfg['capture_half']
     if cfg.get('pushrod_mode') == 'dual_centerline':
         half = cfg['pushrod_width']/2 + margin
         return any(abs(side-offset) <= half for offset in cfg['pushrod_offsets'])
@@ -140,11 +145,19 @@ def route(start, end, obstacles, cfg):
 
 def candidates(pieces, team, cfg, standoff, partial=False):
     r = cfg['piece_radius']
-    reach = cfg['bar_width']/2-cfg['edge_margin']
+    winged = cfg.get('pushrod_mode') == 'side_wings'
     available = [p for p in pieces if wall(p.xy) >= r and not deposited(p.xy, r)]
     # Include paired midpoints: a lane through either centre alone can
     # miss the second disc. The pair distance and lateral span both matter.
     pivots = [p.xy for p in available]
+    if winged:
+        # Put a valuable disc beside the nose as well as directly ahead.
+        # These seeds are only suggestions. Recompute the actual projection
+        # on each angled lane and simulate the slide against both walls.
+        pocket = cfg['capture_half']-.014
+        for p in available:
+            if p.color == team:
+                pivots.extend((p.xy[0], p.xy[1]+sign*pocket) for sign in (-1, 1))
     for p, q in combinations(available, 2):
         if dist(p.xy, q.xy) <= .26:
             pivots.append(add(p.xy, sub(q.xy, p.xy), .5))
@@ -152,7 +165,7 @@ def candidates(pieces, team, cfg, standoff, partial=False):
     if cfg.get('race') and available:
         # With the extra reach, the lane centre may run outside the pile:
         # the inside extension can still capture several discs on its edge.
-        for y in (.676, .698, .72, .74, .76, .78):
+        for y in ((.65, .666, .68, .69, .72, .76) if winged else (.676, .698, .72, .74, .76, .78)):
             pivots.append(mirror((1.5, y), team))
         goals += (.87, .95, 1.05, 1.13)
         if partial:
@@ -160,14 +173,21 @@ def candidates(pieces, team, cfg, standoff, partial=False):
     for anchor in pivots:
         for goal_y in goals:
             depth = (.332 if partial else .225) if cfg.get('race') else .30
+            if winged:
+                # Seat both pockets on the first pass. On a full return to
+                # the pile, aim just inside the goal to avoid earlier deposits.
+                # Only credit discs the predictor actually sees cross the line.
+                depth = .230 if partial else .165
+                if partial and standoff >= WING_RETURN_STANDOFF:
+                    depth = .315
             aim = mirror((depth, goal_y), team)
             yaw = math.atan2(*sub(aim, anchor)[::-1])
             u = unit(yaw)
             if u[0]*(-1 if team == 'red' else 1) < .58:
                 continue
             n = (-u[1], u[0])
-            # A disc sliding straight on a flat bar is supported if the contact
-            # point (centre projection) is inside, with tracking margin.
+            # Use the appropriate contact span, then validate actual deposits
+            # with the batched contact simulation below.
             hits = []
             for p in available:
                 delta = sub(p.xy, aim)
@@ -184,17 +204,18 @@ def candidates(pieces, team, cfg, standoff, partial=False):
             margin = cfg['body_radius']+cfg['clearance']
             if min(wall(stage), wall(stop)) < margin:
                 continue
-            # Compress the lane front-to-back without assuming discs overlap.
-            # Preserve lateral offsets. Only count complete discs in the goal.
-            packed = []
-            for _, side, p in hits:
-                ahead = max([0.] + [s+math.sqrt(max(0., (2*r)**2-(side-y)**2))
-                                    for s, y in packed if abs(side-y) < 2*r])
-                if not in_goal(add(add(aim, u, ahead), n, side), team, r+.022):
-                    break
-                packed.append((ahead, side))
-            if len(packed) != len(hits) and not partial:
-                continue
+            # Straight bars preserve lateral offsets. With a sloping nose the
+            # discs slide into the corners, so only the predictor can pack them.
+            if not winged and not partial:
+                packed = []
+                for _, side, p in hits:
+                    ahead = max([0.] + [s+math.sqrt(max(0., (2*r)**2-(side-y)**2))
+                                        for s, y in packed if abs(side-y) < 2*r])
+                    if not in_goal(add(add(aim, u, ahead), n, side), team, r+.022):
+                        break
+                    packed.append((ahead, side))
+                if len(packed) != len(hits):
+                    continue
             # In a crowded goal even the leading disc may slide outside
             # while the others score. Keep visual lock on the whole row and
             # let the contact predictor decide which alternatives are viable.
@@ -241,6 +262,12 @@ def rank(plans, pieces, team, cfg, merit, count=14):
         gains = [(1-w)*len(g)+w*sum(q.color == team for q in g)
                  for g in outcomes[i::len(shortlist)]]
         predicted = .42*gains[0]+.29*(gains[1]+gains[2])
+        if cfg.get('pushrod_mode') == 'side_wings':
+            # Reject an empty nominal push. Prefer a line that keeps its
+            # yield when the vision servo misses to either side by 14 mm.
+            if not gains[0] or (w >= .5 and not any(q.color == team for q in keep)):
+                continue
+            predicted = .68*predicted+.32*min(gains)
         if cfg.get('race') and not predicted:
             continue
         score = predicted+.10*merit(p)

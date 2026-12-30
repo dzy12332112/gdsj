@@ -1,16 +1,18 @@
-"""Short, batched estimates of which discs will slide off a straight push bar."""
+"""Batched estimates of disc motion under straight bars or open side plates."""
 import numpy as np
+from wings import PlateContacts
 
 
 def predict(plans, pieces, team, cfg, protect=False):
     """Overdamped contacts in each lane's local frame, 12 mm per step.
-    Ignore the wheels here. The independent simulation uses a round chassis,
-    finer steps, limited visibility and the actual feedback controller.
+    Use only forward faces for the Y car. The full pitch also resolves its rear
+    edges, limited visibility and the actual feedback controller.
     """
     if not plans:
         return []
     r, half = cfg['piece_radius'], cfg['bar_width']/2
     dual = cfg.get('pushrod_mode') == 'dual_centerline'
+    plates = PlateContacts(cfg, rear=False) if cfg.get('pushrod_mode') == 'side_wings' else None
     offsets = cfg.get('pushrod_offsets', (0.,))
     rod_r = cfg.get('pushrod_width', 0.)/2
     start = np.array([p.stage for p in plans])[:, None, :]
@@ -31,9 +33,19 @@ def predict(plans, pieces, team, cfg, protect=False):
     # Exclude pairs that cannot participate until a disc is displaced.
     i, j = np.triu_indices(len(pieces), 1)
     for step in np.arange(.012, length.max()+.012, .012):
-        bar = cfg['bar_x']+np.minimum(length, step)[:, None]
+        travel = np.minimum(length, step)[:, None]
+        bar = cfg['bar_x']+travel
         for _ in range(3):
-            if dual:
+            hit = None
+            if plates:
+                hit = plates.project(xy[:, :, 0]-travel, xy[:, :, 1])
+                if hit:
+                    (batch, piece), dx, dy, _edges = hit
+                    if linked is not None:
+                        linked[batch, piece] = True
+                    xy[batch, piece, 0] += dx
+                    xy[batch, piece, 1] += dy
+            elif dual:
                 for offset in offsets:
                     vx = xy[:, :, 0]-bar
                     vy = xy[:, :, 1]-offset
@@ -51,6 +63,8 @@ def predict(plans, pieces, team, cfg, protect=False):
                 xy[:, :, 0] += vx*scale
                 xy[:, :, 1] += vy*scale
             if not len(i):
+                if hit:
+                    continue
                 break
             dx = xy[:, i, 0]-xy[:, j, 0]
             dy = xy[:, i, 1]-xy[:, j, 1]
@@ -62,6 +76,8 @@ def predict(plans, pieces, team, cfg, protect=False):
                 linked[b, i[k]] = linked[b, j[k]] = True
                 unsafe |= linked[:, locked].any(axis=1)
             if not len(k):
+                if hit:
+                    continue
                 break
             shift = (xy[b, i[k]]-xy[b, j[k]])*(r/np.sqrt(d2[b, k]+1e-14)-.5)[:, None]
             np.add.at(xy, (b, i[k]), shift)

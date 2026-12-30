@@ -1,6 +1,6 @@
 """Shared match sequence and closed-loop motion for simulated and ROS vehicles."""
 import math
-from strategy import (CENTER, add, angle, candidates, choose, clear, dist, dot,
+from strategy import (CENTER, WING_RETURN_STANDOFF, add, angle, candidates, choose, clear, dist, dot,
                       local, mirror, other, rank, route, sub, unit, wall,
                       distance_to_segment, deposited, passing_lane)
 from servo import AmbiguousView, Guidance, Halt, LostTarget, map_pieces, row_matches
@@ -9,6 +9,26 @@ from tactics import GoalBook, authorized_clear, special_plan
 
 class RouteOccupied(LostTarget):
     """The laser saw another vehicle or obstacle in the planned corridor."""
+
+
+class CollisionRecovery(LostTarget):
+    """The rival contact invalidated the current leg and needs a fresh plan."""
+
+
+def rival_attack_enabled(cfg):
+    """Return true when the physics may resolve a vehicle contact."""
+    return (cfg.get('rival_policy') == 'aggressive'
+            or cfg.get('collision_mode') == 'push_through')
+
+
+def aggressive_rival(cfg):
+    """Return true when all rival yielding is disabled."""
+    return cfg.get('rival_policy') == 'aggressive'
+
+
+def contact_allowed(cfg, phase):
+    """Allow contact on the active push line in the balanced policy."""
+    return aggressive_rival(cfg) or (rival_attack_enabled(cfg) and phase == 'push')
 
 
 def bearing(p, q):
@@ -70,6 +90,7 @@ class Match:
         self.opening_retry = False
         self.last_raid = None
         self.empty_raid = None
+        self.clear_priority_announced = False
         self.repositions = 0
         self.search_round = 0
         self.inspected = False
@@ -99,10 +120,27 @@ class Match:
         return pieces
 
     def contact(self):
+        # The real strategy does not use the lidar return to yield to the
+        # opponent. Keep the raw return available for diagnostics, while the
+        # planner behaves as if the other car is unknown until contact.
+        if self.cfg.get('ignore_rival_lidar'):
+            return None
         return getattr(self.robot, 'rival', None)
 
     def remaining(self):
         return self.deadline-self.robot.now()
+
+    def priority_clear(self):
+        """Latch the end-game or opponent-majority clearing priority."""
+        remaining = self.remaining()
+        elapsed = self.cfg['seconds']-remaining
+        active = self.book.should_attack(elapsed, remaining)
+        if active and self.book.trigger in ('last_chance', 'opponent_majority'):
+            if not self.clear_priority_announced:
+                self.event('clear_priority', self.book.trigger)
+                self.clear_priority_announced = True
+            return True
+        return False
 
     def wait_clear(self, goal, separation, guide=None):
         """Yield without abandoning a load in mid-field. Use only fresh laser returns."""
@@ -144,6 +182,10 @@ class Match:
 
     def move(self, xy, yaw, phase, guide=None):
         robot, cfg = self.robot, self.cfg
+        def fail(message, recover=False):
+            if (recover and rival_attack_enabled(cfg) and phase != 'depart'):
+                raise CollisionRecovery(message)
+            raise Halt(message)
         speed = cfg['push_speed'] if phase in ('push', 'retreat', 'release') else cfg['travel_speed']
         robot.phase = phase
         robot.guide = guide
@@ -158,11 +200,11 @@ class Match:
             pose = robot.pose()
             now = robot.now()
             if now >= min(self.deadline, limit):
-                raise Halt('Time limit during '+phase)
+                fail('Time limit during '+phase)
             if dist(last, pose) > .06 or abs(angle(last[2]-pose[2])) > .15:
-                raise Halt('Pose jumped')
+                fail('Pose jumped', recover=True)
             if phase != 'depart' and wall(pose) < cfg['body_radius']:
-                raise Halt('Wall clearance')
+                fail('Wall clearance')
             # Keep measured positions from outside the reserved centre, even
             # when an interrupted push has already been retried mid-lane.
             if phase != 'release':
@@ -180,14 +222,14 @@ class Match:
             last = pose
             view = robot.vision()
             if view is None or not 0 <= now-view.stamp <= cfg['max_frame_age']:
-                raise Halt('Camera inference stale')
+                fail('Camera inference stale')
             if guide is not None:
                 before = guide.updates
                 guide.update(view, pose, now, phase)
                 robot.locks += guide.updates-before
                 goal = guide.waypoint(xy, phase)
             rival = self.contact()
-            if rival is not None:
+            if rival is not None and not contact_allowed(cfg, phase):
                 self.contested = True
                 separation = 2*cfg['body_radius']+.09
                 if (phase not in ('depart', 'search') and dist(pose, rival) < separation+.16
@@ -225,17 +267,22 @@ class Match:
                 raise Halt('Departure heading drift')
             if phase == 'push':
                 n = (-math.sin(yaw), math.cos(yaw))
-                if abs(dot(sub(pose, xy), n)) > .052:
-                    raise Halt('Lost push line')
+                line_limit = (.14 if aggressive_rival(cfg) else
+                              .095 if rival_attack_enabled(cfg) else .052)
+                if abs(dot(sub(pose, xy), n)) > line_limit:
+                    fail('Lost push line', recover=True)
                 if dot(sub(xy, pose), unit(yaw)) <= .012:
                     break
             effort = dist(pose, goal)+.18*abs(angle(yaw-pose[2]))
             if effort < best-.005:
                 stamp, best = now, effort
             if now-stamp > 1.3:
-                raise Halt('No progress during '+phase)
+                fail('No progress during '+phase, recover=True)
             heading = guide.heading(yaw) if guide else yaw
-            cmd = velocity(pose, goal, heading, speed, cfg['yaw_speed'], phase == 'push', cfg.get('race'))
+            try:
+                cmd = velocity(pose, goal, heading, speed, cfg['yaw_speed'], phase == 'push', cfg.get('race'))
+            except Halt as exc:
+                fail(str(exc), recover=phase in ('approach', 'align', 'push', 'retreat', 'release'))
             if guide is not None:
                 cmd = guide.command(pose, cmd, phase)
             if phase == 'depart':
@@ -249,7 +296,34 @@ class Match:
         robot.settle()
         actual = robot.pose()
         if dist(actual, goal) > .035 or abs(angle(actual[2]-yaw)) > (.095 if phase == 'depart' else .065):
-            raise Halt('Stop error during '+phase)
+            fail('Stop error during '+phase, recover=phase in ('approach', 'align', 'push', 'retreat', 'release'))
+
+    def recover_collision(self, phase, reason):
+        """Break a stale contact without using an opponent position estimate."""
+        robot = self.robot
+        self.event('collision_recovery', phase+': '+str(reason))
+        robot.settle()
+        self.waiting = False
+        self.edge_frame = self.edge_hint = [], -float('inf')
+        self.looked = False
+        self.trail = []
+        pose = robot.pose()
+        # An omni base can escape sideways from a head-on contact. Try both
+        # sides, then a short reverse. No candidate depends on lidar data.
+        candidates = [
+            add(pose, unit(pose[2]+math.pi/2), .14),
+            add(pose, unit(pose[2]-math.pi/2), .14),
+            add(pose, unit(pose[2]), -.12),
+        ]
+        for target in candidates:
+            if wall(target) < self.cfg['body_radius']+self.cfg['clearance']:
+                continue
+            try:
+                self.move(target, pose[2], 'release')
+                break
+            except LostTarget:
+                robot.settle()
+        self.observe()
 
     def start(self):
         robot, team = self.robot, self.team
@@ -341,6 +415,24 @@ class Match:
         x = mirror(robot.pose(), self.team)[0]
         hints, stamp = self.edge_hint
         self.edge_hint = [], -float('inf')
+        elapsed = cfg['seconds']-self.remaining()
+        forced_clear = self.priority_clear()
+        if forced_clear:
+            # A priority clear ignores the normal raid cooldown. The vehicle
+            # may be anywhere on the board, so first try the visible goal and
+            # otherwise drive to the opponent goal for a fresh view.
+            self.last_raid = robot.now()
+            self.empty_raid = None
+            plan = self.special(pieces, 'clear') if x > 1.89 else None
+            if not plan:
+                pieces = self.raid(pieces)
+                plan = self.special(pieces, 'clear')
+            if plan:
+                return plan, pieces
+            self.event('no_clear')
+            target = mirror((2.78, 1.), other(self.team))
+            self.move(robot.pose()[:2], bearing(robot.pose(), target), 'search')
+            return None, self.observe()
         if x < 1.12 and cfg['patrol_enabled']:
             local = list(pieces)
             if 0 <= robot.now()-stamp < 3.5:
@@ -352,13 +444,22 @@ class Match:
                 if plan:
                     self.event('recover', len(plan.group))
                     return plan, pieces
-        elapsed = cfg['seconds']-self.remaining()
         ready = self.last_raid is None or robot.now()-self.last_raid >= cfg['attack_cooldown_s']
+        if (cfg.get('pushrod_mode') == 'side_wings' and self.empty_raid is not None
+                and self.last_raid is not None and robot.now()-self.last_raid < 2*cfg['attack_cooldown_s']):
+            ready = False
         if (not cfg.get('race') and self.empty_raid is not None and
                 dist(robot.pose(), self.empty_raid) < .18):
             ready = False
+        aggressive = aggressive_rival(cfg) and cfg.get('aggressive_attack', False)
+        # Finish at least one own push before leaving the scoring loop for a
+        # raid.  Once a score exists, aggressive mode may raid from either
+        # half of the board instead of waiting for the usual far-side gate.
+        attack_gate = x > 1.89 or (aggressive and bool(self.plans))
+        if aggressive and not self.plans:
+            attack_gate = False
         if (self.book.should_attack(elapsed) and ready and
-                (x > 1.89 or (not cfg.get('race') and self.last_raid is None)) and
+                (attack_gate or (not cfg.get('race') and self.last_raid is None)) and
                 self.remaining() > (9 if cfg.get('race') else 21)):
             self.last_raid = robot.now()
             self.event('attack_'+self.book.trigger, self.book.remaining)
@@ -391,6 +492,8 @@ class Match:
     def give_way(self, pieces, reserve):
         """Clear the opponent's path from the staging end, then re-observe."""
         robot, cfg, team = self.robot, self.cfg, self.team
+        if aggressive_rival(cfg):
+            return False
         rival = self.contact()
         if rival is None or not cfg.get('race') or not self.plans:
             return False
@@ -424,6 +527,8 @@ class Match:
         return True
 
     def blocker(self):
+        if aggressive_rival(self.cfg):
+            return None
         rival = self.contact()
         if self.yielded_at and rival and dist(rival, self.yielded_at) < .20:
             return rival
@@ -432,7 +537,7 @@ class Match:
     def confirm(self, plan, current, guide, distance):
         """Use two matching approach images first. Fall back to a stationary check."""
         robot, cfg = self.robot, self.cfg
-        lane = self.contested and not self.plans
+        lane = self.contested and not self.plans and not aggressive_rival(cfg)
         if plan.task == 'score' and guide.enabled:
             latest = robot.vision()
             guide.sample(latest, robot.now())
@@ -468,7 +573,7 @@ class Match:
         points = [mirror((2.18, flank), self.team), mirror((2.19, 2.-flank), self.team)]
         obstacles = [p.xy for p in self.book.obstacles(pieces)]+reserve
         rival = self.contact()
-        if rival:
+        if rival and not aggressive_rival(cfg):
             separation = 2*cfg['body_radius']+.09
             obstacles.extend(add(rival, unit(i*math.pi/4), separation-.24) for i in range(8))
         for target in points:
@@ -497,6 +602,11 @@ class Match:
             try:
                 reason = self.play_round(trips)
             except LostTarget as exc:
+                if isinstance(exc, CollisionRecovery):
+                    try:
+                        self.recover_collision('round', exc)
+                    except LostTarget:
+                        robot.settle()
                 robot.settle()
                 reason = str(exc)
             # A capped commissioning run stops after its bounded attempts.
@@ -552,7 +662,7 @@ class Match:
                    or dist(p, goal) < margin for p in obstacles):
                 continue
             rival = self.contact()
-            if rival and distance_to_segment(rival, pose, goal) < min(
+            if rival and not aggressive_rival(cfg) and distance_to_segment(rival, pose, goal) < min(
                     2*cfg['body_radius']+.09, dist(pose, rival))-.001:
                 continue
             self.event('release')
@@ -582,8 +692,10 @@ class Match:
                 x, y = mirror(pose, team)[:2]
                 pieces = self.observe()
         yaw = bearing(pose, CENTER)
-        if (x > 1.9 and self.remaining() > (9 if cfg.get('race') else 21)
-                and self.book.should_attack(cfg['seconds']-self.remaining())):
+        if (x > 1.9 and
+                (self.remaining() > (9 if cfg.get('race') else 21) or
+                 self.book.trigger in ('last_chance', 'opponent_majority'))
+                and self.book.should_attack(cfg['seconds']-self.remaining(), self.remaining())):
             if self.last_raid is None or robot.now()-self.last_raid >= cfg['attack_cooldown_s']:
                 yaw = bearing(pose, mirror((2.78, 1.), team))
         self.move(pose[:2], yaw+.31*side, 'search')
@@ -597,7 +709,7 @@ class Match:
         margin = 2*cfg['body_radius']+.09
         # Where two cars face each other in the same outside lane, reserve
         # the opponent's footprint in A* so it can find the other lane.
-        if rival and dist(pose, rival) > margin+.035:
+        if rival and not aggressive_rival(cfg) and dist(pose, rival) > margin+.035:
             ring = margin-cfg['body_radius']-cfg['clearance']-cfg['piece_radius']+.018
             obstacles.extend(add(rival, unit(i*math.pi/6), ring) for i in range(12))
         viewpoints = []
@@ -614,7 +726,7 @@ class Match:
             if not path:
                 continue
             legs = list(zip([pose]+path, path))
-            if rival and any(distance_to_segment(rival, a, b) < min(margin, dist(pose, rival))-.001
+            if rival and not aggressive_rival(cfg) and any(distance_to_segment(rival, a, b) < min(margin, dist(pose, rival))-.001
                              for a, b in legs):
                 continue
             if self.remaining() < 3.+sum(dist(a, b) for a, b in legs)/cfg['travel_speed']:
@@ -632,6 +744,8 @@ class Match:
         while self.remaining() > 1.1 and (trips is None or len(self.plans) < trips):
             pieces = self.observe()
             pose = robot.pose()
+            if self.inspected:
+                self.priority_clear()
             if not self.inspected and pieces:
                 try:
                     self.inspected = self.inspect(pieces)
@@ -645,8 +759,13 @@ class Match:
             # Reserve it even if the first sweep has moved all visible discs.
             reserve = self.reserve() if self.plans and not retry else []
             distance = max(.56, self.standoff) if reserve and cfg.get('race') else self.standoff
+            if reserve and cfg.get('pushrod_mode') == 'side_wings':
+                # The nearer half of the pile may already be gone. Leave the
+                # entire swept envelope outside the reserved centre on return.
+                distance = max(distance, WING_RETURN_STANDOFF)
             plan = None
-            if self.inspected and not retry and (self.plans or self.book.should_attack(cfg['seconds']-self.remaining())):
+            if self.inspected and not retry and (self.plans or
+                    self.book.should_attack(cfg['seconds']-self.remaining(), self.remaining())):
                 try:
                     if not self.waiting and self.give_way(pieces, reserve):
                         self.waiting = True
@@ -659,6 +778,10 @@ class Match:
                         self.shuttle(pieces)
                         continue
                 except LostTarget as exc:
+                    if isinstance(exc, CollisionRecovery):
+                        self.recover_collision('tactic', exc)
+                        attempts = 0
+                        continue
                     robot.settle()
                     self.event('blocked', str(exc))
                     self.waiting = True
@@ -671,9 +794,21 @@ class Match:
                     continue
                 pose = robot.pose()
             if plan is None:
-                rival = None if retry else self.blocker()
+                if self.book.trigger in ('last_chance', 'opponent_majority'):
+                    # Do not start another scoring trip after the priority
+                    # switch. Keep looking toward the opponent goal until a
+                    # clear plan is visible or the buzzer ends the round.
+                    attempts += 1
+                    target = mirror((2.78, 1.), other(team))
+                    self.move(pose[:2], bearing(pose, target), 'search')
+                    continue
+                rival = None if retry or aggressive_rival(cfg) else self.blocker()
                 plan = choose(pose, self.book.obstacles(pieces), team, cfg,
                               distance, reserve, self.contested and not self.plans, rival, retry)
+            if plan and plan.task != 'clear' and self.priority_clear():
+                # A route selected just before the cutoff must not become a
+                # score push after the clear-only window has begun.
+                continue
             if retry:
                 retry = False
                 if plan is None or dist(pose, plan.stage) > .16 or len(plan.route) != 1:
@@ -696,7 +831,7 @@ class Match:
                     reserve.extend(p.xy for p in side if all(dist(p.xy, q.xy) > .045 for q in pieces))
                     pose = robot.pose()
                     plan = choose(pose, self.book.obstacles(pieces), team, cfg, distance, reserve,
-                                  rival=self.blocker())
+                                  rival=None if aggressive_rival(cfg) else self.blocker())
             if plan is None:
                 # Look to both sides of the pile and then back to centre.
                 attempts += 1
@@ -708,14 +843,21 @@ class Match:
                 self.move(pose[:2], bearing(pose, CENTER)+(.42, -.42, 0.)[attempts-1], 'search')
                 continue
             leg = sum(dist(a, b) for a, b in zip([pose]+plan.route, plan.route))
-            if self.remaining() < (leg/cfg['travel_speed']+dist(plan.stage, plan.stop)/
-                                   cfg['push_speed']+(2. if cfg.get('race') else 4.)):
+            priority_clear = (plan.task == 'clear' and
+                              self.book.trigger in ('last_chance', 'opponent_majority'))
+            if (self.remaining() < (leg/cfg['travel_speed']+dist(plan.stage, plan.stop)/
+                                    cfg['push_speed']+(2. if cfg.get('race') else 4.))
+                    and not priority_clear):
                 return 'Insufficient time for approach and push'
             guide = Guidance(plan, cfg, robot.near, robot.servo_enabled)
             try:
                 for point in plan.route:
                     self.move(point, plan.yaw, 'approach', guide)
-            except LostTarget:
+            except LostTarget as exc:
+                if isinstance(exc, CollisionRecovery):
+                    self.recover_collision('approach', exc)
+                    attempts = 0
+                    continue
                 robot.settle()
                 attempts += 1
                 if attempts > 3:
@@ -723,6 +865,9 @@ class Match:
                         attempts = 0
                         continue
                     return 'Approach blocked'
+                continue
+            if plan.task != 'clear' and self.priority_clear():
+                robot.settle()
                 continue
             current = robot.pose()
             plan = self.confirm(plan, current, guide, distance)
@@ -745,7 +890,11 @@ class Match:
                 if not (guide.confirmed and guide.missing is None and
                         dist(current, guide.waypoint(plan.stage, 'align')) < .014):
                     self.move(plan.stage, plan.yaw, 'align', guide)
-            except LostTarget:
+            except LostTarget as exc:
+                if isinstance(exc, CollisionRecovery):
+                    self.recover_collision('alignment', exc)
+                    attempts = 0
+                    continue
                 robot.settle()
                 attempts += 1
                 if attempts > 3:
@@ -759,7 +908,11 @@ class Match:
                 if attempts > 3:
                     return 'Unable to confirm alignment'
                 continue
-            if self.remaining() < dist(pose, plan.stop)/cfg['push_speed']+(1. if cfg.get('race') else 3.):
+            if plan.task != 'clear' and self.priority_clear():
+                robot.settle()
+                continue
+            if (self.remaining() < dist(pose, plan.stop)/cfg['push_speed']+
+                    (1. if cfg.get('race') else 3.) and not priority_clear):
                 return 'Insufficient time for a push'
             robot.announce(plan)
             self.event('push_'+plan.task, len(plan.group))
@@ -768,6 +921,11 @@ class Match:
             try:
                 self.move(plan.stop, plan.yaw, 'push', guide)
             except LostTarget as exc:
+                if isinstance(exc, CollisionRecovery):
+                    self.recover_collision('push', exc)
+                    attempts = 0
+                    retry = True
+                    continue
                 robot.settle()
                 self.event('interrupted', str(exc))
                 attempts += 1
@@ -819,6 +977,9 @@ class Match:
             if self.remaining() < 2:
                 break
             release = .32 if self.looked and cfg.get('race') else .105
+            if cfg.get('pushrod_mode') == 'side_wings':
+                # Pull both open ends clear of the last pocket before turning.
+                release = max(release, max(cfg['wing_left'], cfg['wing_right'])+cfg['clearance'])
             back = add(plan.stop, unit(plan.yaw), -min(release, dist(plan.stop, plan.stage)))
             self.move(back, plan.yaw, 'retreat')
             if self.looked:

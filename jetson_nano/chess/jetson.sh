@@ -92,6 +92,17 @@ case "$mode" in
             echo "AUTO START: $mode, wide bar. Keep clear. Ctrl+C to stop."
             set -- --execute --race --launch
         fi
+        # A launched real-car session owns the camera and private ROS master.
+        # Start the same-session map/camera/health page unless explicitly disabled.
+        has_launch=0
+        has_monitor=0
+        for flag in "$@"; do
+            [[ $flag == --launch ]] && has_launch=1
+            [[ $flag == --monitor || $flag == --no-monitor ]] && has_monitor=1
+        done
+        if ((has_launch && !has_monitor)); then
+            set -- "$@" --monitor
+        fi
         if [[ ${1:-} == --preview ]]; then
             shift
             exec env -u PYTHONPATH "$py" -B chess/camera_video.py "$mode" "$@"
@@ -115,6 +126,7 @@ case "$mode" in
         echo 'bash chess/jetson.sh calibrate | vision | snapshot | simulate | compare | replay [options]'
         echo 'No arguments in an interactive terminal: automatic wide-bar race start, no prompt!'
         echo 'bash chess/red.sh or bash chess/white.sh [--preview | --sim | --launch --check | --launch --execute --trips 1]'
+        echo 'Launched real-car sessions also start the map + camera + health monitor.'
         if [[ $mode != help ]]; then exit 2; fi
         ;;
 esac

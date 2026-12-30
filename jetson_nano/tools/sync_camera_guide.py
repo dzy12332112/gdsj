@@ -28,7 +28,8 @@ try:
     run('set -e; hostname; test "$(hostname)" = yahboom; cd ~/omni_chess/chess; ls geometry.py calibrate.py settings.json; ls /dev/video* || true')
     with client.open_sftp() as s:
         s.chdir('/home/jetson/omni_chess/chess')
-        for name in ['camera_recording.py','calibrate.py','calibration_diagram.py', 'calibration_preview.py','camera_calibration.py','calibrate.sh']:
+        for name in ['camera_recording.py', 'geometry.py', 'calibrate.py', 'calibration_diagram.py',
+                     'calibration_preview.py', 'camera_calibration.py', 'calibrate.sh']:
             data=(root/name).read_bytes().replace(b'\r\n',b'\n')
             tmp=name+'.calibration-upload'
             with s.open(tmp,'wb') as f:

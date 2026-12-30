@@ -19,7 +19,7 @@ from compare import verify
 from duel import duel, laser_observation
 from geometry import settings
 from match import Match
-from simulate import Pitch
+from simulate import Pitch, new_car_settings
 from sim_camera import SyntheticCamera
 from strategy import Piece, choose, dist, in_goal, other, mirror
 from tactics import GoalBook, special_plan
@@ -44,6 +44,19 @@ class DuelTests(unittest.TestCase):
         self.assertTrue(late.should_attack(self.cfg['attack_after_s']))
         self.assertEqual(late.trigger, 'time')
         self.assertFalse(GoalBook('red', dict(self.cfg, attack_enabled=False)).should_attack(119.))
+
+    def test_clear_priority_last_ten_seconds_and_opponent_majority(self):
+        cfg = dict(self.cfg, clear_last_s=10, clear_opponent_threshold=16)
+        majority = GoalBook('red', cfg)
+        enemy_goal = [Piece((2.72, .75+.03*i), 'white') for i in range(16)]
+        majority.update(enemy_goal, (2.15, 1., 0.), .33, 1.068)
+        self.assertEqual(majority.opponent_goal_count, 16)
+        self.assertTrue(majority.should_attack(20., remaining_time=100.))
+        self.assertEqual(majority.trigger, 'opponent_majority')
+
+        late = GoalBook('red', cfg)
+        self.assertTrue(late.should_attack(110., remaining_time=10.))
+        self.assertEqual(late.trigger, 'last_chance')
 
     def test_locked_pieces_and_opposite_goal_exception(self):
         for team in ('red', 'white'):
@@ -118,6 +131,15 @@ class DuelTests(unittest.TestCase):
             self.assertEqual(car.sweeps[0].task, 'recover')
             self.assertEqual(car.scored(), 1)
             self.assertGreater(car.locks, 0)
+
+    def test_new_car_ignores_rival_lidar_and_recovers_contact(self):
+        cfg = new_car_settings(self.cfg, 'balanced')
+        car = Pitch('red', cfg, 0, error=0.)
+        car.rival = (1.40, 1.00)
+        game = Match(car, 'red', cfg)
+        self.assertIsNone(game.contact())
+        self.assertIsNone(game.recover_collision('test', 'test'))
+        self.assertIn('collision_recovery', [event[1] for event in car.events])
 
     def test_old_tensorrt_engine_never_reused(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,6 @@
 """Interactive USB camera calibration on the Jetson. No ROS or drive access."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import select
 import shutil
 import sys
@@ -7,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from calibrate import (MOUNT_FRONT_CM, ROOT, axle_gap, check, cv2, fit_front_mount, intrinsics, np, open_camera,
+from calibrate import (ROOT, axle_gap, check, cv2, fit_front_mount, intrinsics, np, open_camera,
                        read_frame, save, settings, verified_range, corners)
 from geometry import (CALIBRATION_COVERAGE, CALIBRATION_MIN_VIEWS, CALIBRATION_RMS_MAX,
                       load, load_camera, views_similar)
@@ -16,10 +17,13 @@ from calibration_preview import Preview
 POSES = ('放在中间', '移到左上', '移到右上', '移到右下', '移到左下',
          '移回中间，靠近一点', '像开门一样把左边转向镜头', '换右边转向镜头',
          '把上边往镜头倾斜', '换下边往镜头倾斜', '拉远一点', '斜着靠近一点')
-# One independent station is enough for a usable first calibration. Extra
-# stations can still be collected later with the standalone checker.
-CHECKS = ((60, 0),)
-MOUNT_CHOICES = (MOUNT_FRONT_CM, 50, 30, 60)
+# Count the mount as one station. Keep 80 cm available for an independent
+# measurement beyond even the farthest selectable mount.
+CHECKS = tuple((cm, 0) for cm in range(10, 81, 10))
+# 40 cm provides a stable PnP scale. The operator still visits 10, 20 and
+# 30 cm first, then those samples are checked after the 40 cm fit.
+MOUNT_CM = 40
+MOUNT_CHOICES = (MOUNT_CM,)
 
 # These are normalized image-space targets. Calibration has not solved the
 # camera pose yet, so the hand-held guide must use the live image itself.
@@ -168,22 +172,41 @@ def prompt(message, options=None, stream=None):
         print('输入无效，请按提示操作。')
 
 
+def drain(stream, size):
+    # The popup continuously reads the single-buffer V4L2 stream. Discard
+    # one pending exposure, retaining the cold-start flush for terminal use.
+    live = isinstance(stream, Preview) and stream.window
+    for _ in range(1 if live else 5):
+        read_frame(stream, size)
+
+
+def save_photo(path, frame):
+    if not cv2.imwrite(str(path), frame):
+        raise OSError('无法保存原图，请检查磁盘空间')
+
+
 def capture(stream, size, folder, label, count):
     busy(stream, '正在采集 %d 帧，请大致保持棋盘和相机静止。' % count)
-    # Drain buffered frames after the operator has finished moving the board.
-    for _ in range(5):
-        read_frame(stream, size)
+    drain(stream, size)
     samples = []
-    for i in range(count):
-        frame = read_frame(stream, size)
-        p = corners(frame)
-        if p is None:
-            cv2.imwrite(str(folder/'last.png'), frame)
-            status(stream, '重拍', '没有看清全部 54 个角点。请让四边留白、避开反光，停稳再试。')
-            return None
-        if not cv2.imwrite(str(folder/('%s-%d.png' % (label, i))), frame):
-            raise OSError('无法保存原图，请检查磁盘空间')
-        samples.append(p)
+    # Overlap lossless PNG compression with subsequent exposures, and check
+    # every write before reporting success or letting the operator retry.
+    writes = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for i in range(count):
+            busy(stream, "正在采集第 %d/%d 帧，请保持静止。" % (i+1, count))
+            frame = read_frame(stream, size)
+            p = corners(frame)
+            if p is None:
+                writes.append(pool.submit(save_photo, folder/'last.png', frame))
+                break
+            writes.append(pool.submit(save_photo, folder/('%s-%d.png' % (label, i)), frame))
+            samples.append(p)
+        for pending in writes:
+            pending.result()
+    if len(samples) != count:
+        status(stream, '重拍', '没有看清全部 54 个角点。请让四边留白、避开反光，停稳再试。')
+        return None
     return np.asarray(samples)
 
 
@@ -191,10 +214,9 @@ def manual_view(stream, size, views, pose, index, reference_width):
     """Read one requested view and reject it before it is written to disk."""
     _set_live_guide(stream, index, size, reference_width, None, False, 'MOVE')
     busy(stream, '按下拍摄后检查目标框、角点和视角重复性。')
-    for _ in range(5):
-        read_frame(stream, size)
+    drain(stream, size)
     frame = read_frame(stream, size)
-    p = corners(frame)
+    p = corners(frame, stretch=False)
     if p is None:
         _set_live_guide(stream, index, size, reference_width, None, False, 'SHOW WHOLE BOARD')
         status(stream, '重拍', '没有看清全部 54 个角点。请让四边留白后再按拍摄。')
@@ -281,7 +303,7 @@ def resume_views(paths, folder, size):
         frame = cv2.imread(str(path))
         if frame is None or list(frame.shape[1::-1]) != size:
             continue
-        p = corners(frame)
+        p = corners(frame, stretch=False)
         if p is not None and not duplicate(p, views, size):
             shutil.copyfile(str(path), str(folder/('lens-%02d-0.png' % len(views))))
             views.append(p)
@@ -345,8 +367,6 @@ def lens(stream, size, folder, manual=False, previous=()):
             if photo is None:
                 continue
             frame, p = photo
-            if not cv2.imwrite(str(folder/('lens-%02d-0.png' % n)), frame):
-                raise OSError('无法保存原图，请检查磁盘空间')
         else:
             print('已收 %d 张，%s，停稳自动拍。' % (n, pose), flush=True)
             photo = auto_view(stream, size, views, pose, index)
@@ -355,8 +375,7 @@ def lens(stream, size, folder, manual=False, previous=()):
                 status(stream, '手持采集', '已跳过该姿势，不计入有效张数。可在其他位置补拍。')
                 continue
             frame, p = photo
-            if not cv2.imwrite(str(folder/('lens-%02d-0.png' % n)), frame):
-                raise OSError('无法保存原图，请检查磁盘空间')
+        save_photo(folder/('lens-%02d-0.png' % n), frame)
         views.append(p)
         span = np.ptp(np.asarray(views).reshape(-1, 2), axis=0)/size
         status(stream, '内参  ·  手持采集', '已收 %d 张，最少 %d 张。覆盖宽 %.0f%%、高 %.0f%%，各需 ≥%.0f%%。'
@@ -364,23 +383,33 @@ def lens(stream, size, folder, manual=False, previous=()):
                   100*CALIBRATION_COVERAGE))
 
 
-def check_stations(stream, cfg, folder, data, mount_cm):
-    # A different position is needed for an independent check.
-    stations = [(70, 0) if item == (mount_cm, 0) else item for item in CHECKS]
-    skipped, failed = [], []
+def check_stations(stream, cfg, folder, data, mount_cm, initial_stations=(), initial_skipped=()):
+    # The first usable station determines the pose. Keep moving away
+    # from the vehicle, including when near stations were out of view.
+    stations = list(initial_stations) + [item for item in CHECKS if item[0] > mount_cm]
+    skipped = list(initial_skipped) + [item for item in CHECKS
+                                      if item[0] < mount_cm
+                                      and item not in initial_skipped
+                                      and item not in initial_stations]
+    failed = []
+    retry = False
     while True:
         for i, (cm, offset) in enumerate(stations, 1):
             placement(stream, 'floor', cm, offset)
             side = '居中' if not offset else ('向车左偏 8 cm' if offset > 0 else '向车右偏 8 cm')
             while True:
-                action = prompt('复测 %d/%d　推杆前沿到黑格近边 %d cm，棋盘%s。停稳后拍摄。'
-                                % (i, len(stations), cm, side),
+                progress = ('补测 %d/%d' % (i, len(stations)) if retry else
+                            '第 %d/%d 站 · 复测' % (CHECKS.index((cm, offset))+1, len(CHECKS)))
+                action = prompt('%s　推杆前沿到黑格近边 %d cm，棋盘%s。停稳后拍摄。'
+                                % (progress, cm, side),
                                 {'': '拍摄 4 帧', 's': '跳过本站', 'm': '重做外参'}, stream)
                 if action == 'm':
                     return False
                 if action == 's':
-                    if (cm, offset) not in skipped:
-                        skipped.append((cm, offset))
+                    # Offer a different eligible distance on the next retry.
+                    if (cm, offset) in skipped:
+                        skipped.remove((cm, offset))
+                    skipped.append((cm, offset))
                     status(stream, '外参  ·  地面复测',
                            '已跳过 %d cm %s。当前通过 %d 站，跳过 %d 站。' %
                            (cm, side, len(data['checks']), len(skipped)))
@@ -411,12 +440,14 @@ def check_stations(stream, cfg, folder, data, mount_cm):
         gaps = [data['gap']] + [t['gap'] for t in data['checks']]
         far = cfg['wheel_x'] + max(gaps) + .138
         stations = list(failed)
-        # Do not force an extra close station in the relaxed path. The fitted
-        # camera is usable with the mount and one independent station.
-        if far < .60 or max(gaps)-data['gap'] < .05-1e-6:
-            far_cm = max(60, mount_cm+5)
-            if (far_cm, 0) not in stations:
-                stations.append((far_cm, 0))
+        # Retry failures first, then only skipped stations that extend coverage.
+        if not stations and (far < .60 or max(gaps)-data['gap'] < .05-1e-6):
+            eligible = [item for item in skipped
+                        if item[0] >= mount_cm+5 and cfg['bar_x']+item[0]/100.+.138 >= .60]
+            if not eligible:
+                status(stream, '需重做外参', '没有可用的远端复测位置，请换用更近的外参距离。')
+                return False
+            stations.append(eligible[0])
         if not stations:
             near, far = verified_range(data, cfg)
             data['skipped_checks'] = [dict(front_cm=x, left_cm=y) for x, y in skipped]
@@ -430,6 +461,7 @@ def check_stations(stream, cfg, folder, data, mount_cm):
         if prompt('还需补测 %d 站。可重做外参或退出保留原参数。' % len(stations),
                   {'': '进入补测', 'm': '重做外参'}, stream) == 'm':
             return False
+        retry = True
 
 
 def floor(stream, cfg, folder, intr):
@@ -437,35 +469,59 @@ def floor(stream, cfg, folder, intr):
            '已安装内参 RMS %.3f px。箭头朝前，左右等距。车心到推杆前沿应为 %.1f mm，请核实。'
            % (intr['intrinsic_rms'], cfg['bar_x']*1000))
     skipped = []
-    while True:
-        cm = MOUNT_CHOICES[len(skipped)]
+    pending = {}
+    stations = list(range(10, 81, 10))
+    station_index = 0
+    while station_index < len(stations):
+        cm = stations[station_index]
         placement(stream, 'floor', cm, 0)
-        choice = prompt('棋盘平铺居中，从车头推杆前沿量到最近的黑格外沿 %d cm，不含纸边。' % cm,
-                        {'': '拍摄 %d cm' % cm, 's': '跳过，换距离'}, stream)
+        options = {'': '拍摄 %d cm' % cm}
+        if cm != MOUNT_CM:
+            options['s'] = '跳过，换距离'
+        choice = prompt('第 %d/%d 站 · %s　推杆前沿到黑格近边 %d cm，棋盘平铺居中，不含纸边。'
+                        % (cm//10, len(CHECKS),
+                           '求外参' if cm == MOUNT_CM else '采集复测',
+                           cm), options, stream)
         if choice == 's':
             skipped.append(cm)
-            if len(skipped) == len(MOUNT_CHOICES):
-                skipped.clear()
-                status(stream, '外参  ·  地面摆放', '至少需要一个居中摆位。请调整视野后重试，或退出保留原值。')
-            else:
-                status(stream, '外参  ·  地面摆放', '已跳过 %d cm。请按新距离重新摆放，再拍摄。' % cm)
+            status(stream, '外参  ·  地面摆放', '已跳过 %d cm。请按新距离重新摆放，再拍摄。' % cm)
+            station_index += 1
             continue
-        samples = capture(stream, cfg['image_size'], folder, 'mount', 4)
+        samples = capture(stream, cfg['image_size'], folder,
+                          'mount' if cm == MOUNT_CM else 'check-%d-0' % cm, 4)
         if samples is None:
             continue
+        if cm != MOUNT_CM:
+            pending[cm] = samples
+            status(stream, '外参  ·  地面摆放',
+                   '已采集 %d cm，继续到 40 cm 求外参。' % cm)
+            station_index += 1
+            continue
         try:
-            data = fit_front_mount(intr, samples, cfg, cm/100.)
+            data = fit_front_mount(intr, samples, cfg, MOUNT_CM/100.)
             data['skipped_mount_cm'] = list(skipped)
             status(stream, '外参  ·  地面复测', '外参车前 %d cm，镜头高 %.1f mm，下俯 %.2f°，RMS %.3f px。'
-                   % (cm, data['center'][2]*1000, data['down_deg'], data['mount_rms']))
+                   % (MOUNT_CM, data['center'][2]*1000, data['down_deg'], data['mount_rms']))
         except (ValueError, cv2.error) as exc:
             print(exc)
             status(stream, '外参重拍', '外参失败，请检查距离、棋盘平整度和焦距。拍摄时保持静止。')
             continue
-        if check_stations(stream, cfg, folder, data, cm):
+        data['checks'] = []
+        initial_stations, initial_skipped = [], [(item, 0) for item in skipped]
+        for near_cm, near_samples in sorted(pending.items()):
+            try:
+                result = check(data, near_samples, axle_gap(cfg, near_cm/100.), 0.)
+            except (ValueError, cv2.error):
+                result = None
+            if result is not None and result['passed']:
+                data['checks'].append(result)
+            else:
+                initial_stations.append((near_cm, 0))
+        if check_stations(stream, cfg, folder, data, MOUNT_CM,
+                          initial_stations, initial_skipped):
             return data
-        skipped.clear()
-        status(stream, '外参  ·  地面摆放', '重新测量推杆前沿到近端黑格外沿。复测也将重新开始。')
+        status(stream, '外参  ·  地面摆放', '重新测量推杆前沿到近端黑格外沿。')
+        return floor(stream, cfg, folder, intr)
 
 
 def saved_lens(size, camera):
@@ -555,7 +611,8 @@ def confirm_mount(stream, data, near, far):
         ('重投影 RMS', '%.3f px' % data['mount_rms']),
         ('车心前方', '%.0f～%.0f mm' % (near*1000, far*1000))))
     status(stream, '外参  ·  待确认', '仅写入 camera.json，已安装的内参保持不变。')
-    return prompt('外参复测通过，平均误差 %.2f mm，最大 %.2f mm。确认后自动安装。' % (mean, peak),
+    return prompt('复测通过 %d/%d 站，各站平均误差最高 %.2f mm，最大误差 %.2f mm。确认后安装。'
+                  % (len(data['checks']), len(CHECKS)-1, mean, peak),
                   {'': '确认安装外参', 's': '暂不安装'}, stream) == ''
 
 
@@ -619,8 +676,8 @@ def main():
                '%d × %d，车心到推杆前沿 %.1f mm。A4 按 100%% 打印，校验线 100 mm。复用前请确认镜头和设置未变。'
                % (cfg['image_size'][0], cfg['image_size'][1], 1000*cfg['bar_x']))
         if args.mount_only:
-            placement(stream, 'floor', MOUNT_FRONT_CM, 0)
-            prompt('复用已有内参，只做外参与复测。', {'': '开始外参'}, stream)
+            placement(stream, 'floor', CHECKS[0][0], 0)
+            prompt('复用已有内参。从 10 cm 开始，每次后移 10 cm，依次拍到 80 cm。', {'': '开始外参'}, stream)
             return 'e'
         scope = '内参' if args.intrinsic_only else '全程'
         choices = {'': scope+('手动' if args.manual else '自动')}

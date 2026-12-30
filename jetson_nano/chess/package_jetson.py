@@ -9,9 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT = ROOT/'chess/chess_jetson.zip'
 CHESS = """
 .gitignore README.md board.py build_engine.py calibrate.py calibrate.sh camera_calibration.py calibration_preview.py calibration_diagram.py compare.py contact.py doctor.py duel.py
-export_model.py geometry.py jetson.sh match.py package_jetson.py pitch.pgm pitch.yaml
+export_model.py geometry.py jetson.sh match.py package_jetson.py pitch.pgm pitch.yaml compare_wings.py
+new_car_optimization.md make_new_car_video.py output/new_car_mid.png output/new_car_simulation_4x.mp4
+output/wing_comparison.csv output/wing_versus.csv output/wing_tolerance.csv output/wing_validation.csv
 play.py red.sh reference.jpg replay.py replay.template ros_bridge.py servo.py benchmark.py camera_video.py camera_recording.py
-settings.json sim_camera.py simulate.py strategy.py tactics.py vision.py white.sh chess.onnx model.json
+settings.json sim_camera.py simulate.py strategy.py tactics.py vision.py wings.py white.sh chess.onnx model.json
 output/replay.html output/pdf/board_A4.pdf output/placement_examples.png output/map_only.log output/matches.log
 output/opening.log output/slip.log output/duel.log output/count_trigger.log output/comparison.log
 output/previous_race.log output/vehicle_limits.log output/before_tactics.log
@@ -22,6 +24,9 @@ output/previous_match.log output/additional.log
 def manifest():
     yield 'run.sh'
     yield 'JETSON.md'
+    monitor = ROOT/'tools/jetson_monitor.py'
+    if monitor.is_file():
+        yield monitor.relative_to(ROOT).as_posix()
     yield 'tests/__init__.py'
     for path in (ROOT/'tests').glob('test_chess*.py'):
         yield path.relative_to(ROOT).as_posix()
@@ -45,7 +50,7 @@ def content(name):
             cfg['measured'] = False
             cfg['race']['measured'] = False
             data = (json.dumps(cfg, indent=2, allow_nan=False)+'\n').encode('utf8')
-    if Path(name).suffix not in ('.onnx', '.pgm', '.jpg', '.png', '.pdf'):
+    if Path(name).suffix not in ('.onnx', '.pgm', '.jpg', '.png', '.pdf', '.mp4'):
         data = data.replace(b'\r\n', b'\n')
     return data
 

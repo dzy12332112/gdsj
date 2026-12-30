@@ -12,7 +12,7 @@ from ultralytics import YOLO
 
 
 WEIGHTS = (Path.home() / "Desktop/ultralytics-main/ultralytics/models/yolo"
-           / "detect/runs/detect/train6/weights/best.pt")
+           / "detect/runs/detect/train8/weights/best.pt")
 WINDOW = "YOLO - Q / Esc to exit"
 
 

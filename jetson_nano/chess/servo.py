@@ -220,7 +220,9 @@ class Guidance:
         target *= min(1., max(0., left/.50))
         cross = dot(sub(pose, plan.stage), self.n)
         offset = target-cross
-        if abs(offset) > .046:
+        policy = self.cfg.get('rival_policy')
+        max_cross = .14 if policy == 'aggressive' else .095 if policy == 'balanced' else .046
+        if abs(offset) > max_cross:
             raise Halt('Excessive cross-track error')
         yaw_error = angle(self.heading(plan.yaw)-pose[2])
         if self.missing is not None:
@@ -229,7 +231,12 @@ class Guidance:
         v = min(self.cfg['push_speed'], max(.055, left*gain))
         # Slow before contact or when the bar is not centred.
         x = local(plan.group[0].xy, pose)[0]+self.forward
-        if x >= self.cfg['bar_x']+self.cfg['piece_radius']-.025:
+        face = self.cfg['bar_x']
+        if self.cfg.get('pushrod_mode') == 'side_wings':
+            # Allow the outer discs to seat along the sloped chassis before
+            # accelerating. The nose may have touched the centre disc earlier.
+            face = self.cfg['wing_root_x']
+        if x >= face+self.cfg['piece_radius']-.025:
             v = min(v, self.cfg['capture_speed'])
         if abs(offset) > .016 or abs(yaw_error) > .05:
             v = min(v, .05)

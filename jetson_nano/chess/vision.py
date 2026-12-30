@@ -5,6 +5,7 @@ from ctypes.util import find_library
 from itertools import combinations
 from pathlib import Path
 import sys
+import threading
 import time
 
 sys.path[:] = [p for p in sys.path if '/python2.7/' not in p]
@@ -13,6 +14,7 @@ import numpy as np
 
 from calibrate import open_camera, read_frame
 from geometry import Camera, ROOT, load_camera, settings
+from servo import Halt
 from strategy import Piece, dist, to_map
 
 
@@ -105,19 +107,37 @@ def backend(model):
     return lambda blob: session.run(None, {key: blob})[0]
 
 
-def detect(forward, frame, threshold):
+def prepare(frame):
+    """Keep the tensor and its letterbox transform together, owned by one frame."""
     h, w = frame.shape[:2]
+    if frame.shape == (1080, 1920, 3) and frame.dtype == np.uint8:
+        # At exactly 3:1, INTER_LINEAR samples the middle pixel of each 3x3 block.
+        # Write RGB directly into NCHW without a resized or padded BGR copy.
+        k = np.float32(1./255.)
+        blob = np.empty((1, 3, 640, 640), np.float32)
+        blob[0, :, :140] = blob[0, :, 500:] = np.float32(114)*k
+        rgb = frame[1::3, 1::3, ::-1].transpose(2, 0, 1)
+        np.multiply(rgb, k, out=blob[0, :, 140:500])
+        return blob, 0, 140, 1./3.
     scale = 640./max(w, h)
     a, b = int(round(w*scale)), int(round(h*scale))
     x, y = (640-a)//2, (640-b)//2
     image = np.full((640, 640, 3), 114, np.uint8)
     image[y:y+b, x:x+a] = cv2.resize(frame, (a, b))
     blob = cv2.dnn.blobFromImage(image, 1./255., swapRB=True)
+    return blob, x, y, scale
+
+
+def detect(forward, frame, threshold):
+    return detect_prepared(forward, prepare(frame), threshold)
+
+
+def detect_prepared(forward, prepared, threshold):
+    blob, x, y, scale = prepared
     pred = forward(blob)
     if pred.shape != (1, 6, 8400) or not np.isfinite(pred).all():
         raise ValueError('Expected 1x6x8400 output from export_model.py')
-    rows = pred[0].T
-    rows = rows[rows[:, 4:].max(axis=1) >= threshold]
+    rows = pred[0].T[np.maximum(pred[0, 4], pred[0, 5]) >= threshold]
     if not len(rows):
         return []
     mid = rows[:, :2] - [x, y]
@@ -135,6 +155,92 @@ def detect(forward, frame, threshold):
         inter = np.prod(overlap, axis=1)
         order = order[inter < .45*(area[i]+area[order]-inter)]
     return keep
+
+
+class Video:
+    """Capture and optionally preprocess ahead. Only the caller runs TensorRT."""
+    def __init__(self, index, size, pipeline=False):
+        self.stream = open_camera(index, size)
+        self.size = size
+        self.changed = threading.Condition()
+        self.stopped = False
+        self.error = self.latest = self.ready = None
+        self.thread = threading.Thread(target=self.grab, daemon=True)
+        self.worker = threading.Thread(target=self.preprocess, daemon=True) if pipeline else None
+        self.thread.start()
+        if self.worker:
+            self.worker.start()
+
+    def _stop(self, error=None):
+        with self.changed:
+            if not self.stopped:
+                self.error = error
+            self.stopped = True
+            self.changed.notify_all()
+
+    def grab(self):
+        try:
+            while not self.stopped:
+                frame = read_frame(self.stream, self.size)
+                stamp = time.monotonic()
+                with self.changed:
+                    self.latest = stamp, frame
+                    self.changed.notify_all()
+        except Exception as exc:
+            self._stop(exc)
+        finally:
+            self.stream.release()
+
+    def preprocess(self):
+        stamp = 0.
+        try:
+            while not self.stopped:
+                stamp, frame = self.fresh(stamp)
+                start = time.monotonic()
+                prepared = prepare(frame)
+                duration = time.monotonic()-start
+                with self.changed:
+                    self.ready = stamp, frame, prepared, duration
+                    self.changed.notify_all()
+        except Exception as exc:
+            self._stop(exc)
+
+    def _wait(self, after, prepared):
+        with self.changed:
+            # If a newer frame is being prepared, wait for it. Freeze this target
+            # so a continuously advancing camera cannot starve inference.
+            target = self.latest[0] if self.latest else after
+
+            def available():
+                item = self.ready if prepared else self.latest
+                return self.stopped or (item is not None and item[0] > after and item[0] >= target)
+
+            if not self.changed.wait_for(available, timeout=2.):
+                raise Halt('No fresh camera frame')
+            if self.stopped:
+                raise Halt('Camera pipeline stopped: %s' % (self.error or 'closed'))
+            return self.ready if prepared else self.latest
+
+    def fresh(self, after):
+        return self._wait(after, False)
+
+    def input_frame(self, after):
+        if self.worker:
+            return self._wait(after, True)
+        stamp, frame = self.fresh(after)
+        start = time.monotonic()
+        prepared = prepare(frame)
+        return stamp, frame, prepared, time.monotonic()-start
+
+    def detect_latest(self, after, forward, threshold):
+        stamp, frame, prepared, _ = self.input_frame(after)
+        return stamp, frame, detect_prepared(forward, prepared, threshold)
+
+    def close(self):
+        self._stop()
+        if self.worker:
+            self.worker.join(1.)
+        self.thread.join(1.)
 
 
 def locate(detections, cam, cfg, pose, limits=(0., 3.)):
@@ -199,23 +305,30 @@ def main():
     if not args.image and args.model is None:
         args.model = ROOT/'chess.engine'
     forward = backend(args.model)
-    stream = None if args.image else open_camera(args.camera, size)
+    live = args.live and not args.image
+    video = Video(args.camera, size, pipeline=True) if live else None
+    stream = None if args.image or live else open_camera(args.camera, size)
+    stamp = 0.
     try:
         if stream:
             for _ in range(6):
                 read_frame(stream, size)
             if args.verify_piece:
                 return measure_single(stream, cam, forward, cfg, args.verify_piece)
-            if args.live:
-                from camera_video import open_window
-                open_window('Axle to centre / Esc', size)
+        if video:
+            from camera_video import open_window
+            open_window('Axle to centre / Esc', size)
         while True:
-            raw = read_frame(stream, size) if stream else cv2.imread(args.image)
-            if raw is None or (cam and list(raw.shape[1::-1]) != size):
-                raise ValueError('Check source and calibrated resolution')
-            start = time.monotonic()
-            boxes = detect(forward, raw, cfg['confidence'])
-            print('%d detections in %.3f s' % (len(boxes), time.monotonic()-start))
+            if video:
+                stamp, raw, boxes = video.detect_latest(stamp, forward, cfg['confidence'])
+                print('%d detections, %.1f ms since read' % (len(boxes), 1000*(time.monotonic()-stamp)))
+            else:
+                raw = read_frame(stream, size) if stream else cv2.imread(args.image)
+                if raw is None or (cam and list(raw.shape[1::-1]) != size):
+                    raise ValueError('Check source and calibrated resolution')
+                start = time.monotonic()
+                boxes = detect(forward, raw, cfg['confidence'])
+                print('%d detections in %.3f s' % (len(boxes), time.monotonic()-start))
             if cam:
                 found = locate(boxes, cam, cfg, args.pose)
                 report(found, cfg)
@@ -225,7 +338,7 @@ def main():
                 labels = [(box, '%s %.2f' % (color, score)) for color, box, score in boxes]
                 for box, text in labels:
                     print(text, box.round(1))
-            if not args.live or not stream:
+            if not video:
                 break
             raw = raw.copy()  # Keep annotations out of the asynchronous recording.
             for box, text in labels:
@@ -237,9 +350,11 @@ def main():
             if cv2.waitKey(1) & 255 in (27, ord('q')):
                 break
     finally:
+        if video:
+            video.close()
         if stream:
             stream.release()
-        if args.live:
+        if video:
             cv2.destroyAllWindows()
 
 

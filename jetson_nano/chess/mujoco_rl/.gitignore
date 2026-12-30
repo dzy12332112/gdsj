@@ -1,0 +1,5 @@
+__pycache__/
+models/
+smoke_model*/
+*.zip
+*.pt

@@ -1,129 +1,184 @@
-"""Render one new-car duel simulation as a compact MP4 replay."""
+"""Render the actual Y-car match log. Requires Pillow and a Chinese font."""
 import argparse
+from functools import lru_cache
 import math
 from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 from duel import duel
 from geometry import ROOT, simulation_settings
 from replay import Recorder
 from simulate import new_car_settings
+from strategy import local, to_map
+
+W, H = 1600, 960
+INK, MUTED, PAPER = '#192E40', '#536A79', '#F4F5F3'
+RED, WHITE, VIOLET = '#C83B37', '#245875', '#754ADE'
+STATES = dict(start='起点', depart='驶离起点', observe='观察棋堆', bypass='绕行',
+              approach='接近', align='对位', push='推送', retreat='直线后退',
+              search='重新观察', release='退出通道', raid='观察对方目标区', park='停车')
 
 
-W, H = 1100, 720
-BOARD = (70, 30, 760, 600)
-SCALE = BOARD[2] / 3.0
-R = 0.0335 * SCALE
+@lru_cache(None)
+def font(size, bold=False):
+    for name in (('msyhbd.ttc' if bold else 'msyh.ttc'), 'NotoSansCJK-Regular.ttc',
+                 '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            pass
+    raise RuntimeError('Install Microsoft YaHei or Noto Sans CJK to render labels')
 
 
-def point(xy):
-    x, y = xy
-    return int(BOARD[0] + x*SCALE), int(BOARD[1] + (2-y)*SCALE)
+def label(draw, xy, text, size=21, color=INK, bold=False, anchor='lm'):
+    draw.text(xy, text, fill=color, font=font(size, bold), anchor=anchor)
 
 
-def rotate(x, y, yaw):
-    c, s = math.cos(yaw), math.sin(yaw)
-    return x*c-y*s, x*s+y*c
-
-
-def car_polygon(q, radius, color):
-    x, y, yaw = q
-    shape = [(radius, 0.), (-radius*.68, radius*.62),
-             (-radius*.68, -radius*.62)]
-    poly = [point((x+rotate(a, b, yaw)[0], y+rotate(a, b, yaw)[1])) for a, b in shape]
-    cv2.fillConvexPoly(canvas, np.int32(poly), color)
-    cv2.polylines(canvas, [np.int32(poly)], True, (245, 250, 250), 2)
-    for off in (-.025, .025):
-        a, b = rotate(0., off, yaw)
-        c, d = rotate(radius*.9, off, yaw)
-        cv2.line(canvas, point((x+a, y+b)), point((x+c, y+d)), (190, 215, 225), 5)
-    a, b = rotate(radius*.95, 0., yaw)
-    cv2.circle(canvas, point((x+a, y+b)), 5, (255, 255, 255), -1)
-
-
-def draw_grid():
-    cv2.rectangle(canvas, (BOARD[0], BOARD[1]),
-                  (BOARD[0]+BOARD[2], BOARD[1]+BOARD[3]), (236, 239, 234), -1)
-    cv2.rectangle(canvas, point((0, 0)), point((3, 2)), (40, 65, 70), 3)
-    cv2.rectangle(canvas, point((0, .7)), point((.4, 1.3)), (210, 235, 220), -1)
-    cv2.rectangle(canvas, point((2.6, .7)), point((3, 1.3)), (239, 220, 235), -1)
-    for x in np.arange(0., 3.01, .25):
-        cv2.line(canvas, point((x, 0)), point((x, 2)), (212, 220, 215), 1)
-    for y in np.arange(0., 2.01, .25):
-        cv2.line(canvas, point((0, y)), point((3, y)), (212, 220, 215), 1)
-    cv2.line(canvas, point((1.5, 0)), point((1.5, 2)), (50, 170, 170), 2)
-    cv2.putText(canvas, 'RED GOAL', point((.05, 1.85)), cv2.FONT_HERSHEY_SIMPLEX,
-                .55, (40, 105, 65), 2)
-    cv2.putText(canvas, 'WHITE GOAL', point((2.38, 1.85)), cv2.FONT_HERSHEY_SIMPLEX,
-                .55, (120, 65, 110), 2)
-
-
-def reconstruct(frames, colors, step):
+def reconstruct(frames, colors, speed):
+    """Apply every delta, even across skipped frames and repeated timestamps."""
     xy = [None]*len(colors)
-    for frame in frames[::step]:
+    tick = 0
+    for k, frame in enumerate(frames):
         for i, x, y in frame[5]:
             xy[i] = (x/1000., y/1000.)
-        yield frame, xy
+        if frame[0]+.0001 >= tick/25 or k == len(frames)-1:
+            yield frame, xy
+            tick += speed
 
 
-def make_video(robot, enemy, output, speed):
-    global canvas
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    writer = cv2.VideoWriter(str(output), fourcc, 25., (W, H))
+def draw_car(draw, cfg, point, scale, color):
+    # The outline and the two brackets use the collision model's endpoints.
+    nose, left, right = cfg['front_edges']
+    rear = cfg['rear_edges']
+    hull = [nose[0], nose[1], left[1], rear[0][1], rear[1][1],
+            rear[3][1], rear[2][1], right[1]]
+    draw.polygon([point(p) for p in hull], '#D5DDE0', INK, width=max(2, round(scale*.005)))
+    for i in range(3):
+        yaw = i*2*math.pi/3
+        def wheel(x, y):
+            return point(to_map((x+cfg['wheel_x'], y), (0., 0., yaw)))
+        draw.polygon([wheel(x, y) for x, y in [(-.014, -.028), (.014, -.028),
+                                               (.014, .028), (-.014, .028)]], INK)
+        for y in (-.018, 0., .018):
+            draw.line([wheel(-.011, y), wheel(.011, y)], '#7995A8', max(1, round(.004*scale)))
+    for a, b in cfg['wing_edges']:
+        draw.line([point(a), point(b)], VIOLET, max(6, round(scale*.007)))
+    draw.polygon([point(p) for p in [(.106, 0.), (-.061, .086), (-.061, -.086)]], color)
+    draw.polygon([point(p) for p in [(.074, 0.), (-.024, .042), (-.003, 0.), (-.024, -.042)]], 'white')
+
+
+def disc(draw, x, y, radius, red):
+    def ring(r):
+        return x-r, y-r, x+r, y+r
+    color = RED if red else WHITE
+    draw.ellipse(ring(radius), color if red else 'white', color, width=max(2, round(.13*radius)))
+    draw.ellipse(ring(.72*radius), outline='#FFB8A3' if red else '#AAC1CC', width=2)
+
+
+def background(cfg, seed, speed):
+    page = Image.new('RGB', (W, H), PAPER)
+    d = ImageDraw.Draw(page)
+    label(d, (48, 52), '三轮全向车  /  双侧挡板推棋', 36, bold=True)
+    label(d, (50, 96), '离线仿真     ·     3 m × 2 m 场地     ·     32 枚棋子     ·     摆棋种子 %d' % seed, 20, MUTED)
+    label(d, (1176, 91), '%g 倍速' % speed, 21, MUTED, anchor='rm')
+    label(d, (1220, 161), '目标区内的己方棋', 24, bold=True)
+    for x, name, color in [(1220, '红方', RED), (1395, '白方', WHITE)]:
+        d.rounded_rectangle((x, 196, x+157, 344), 15, fill='white', outline='#D9E0E0')
+        label(d, (x+20, 226), name, 22, color, True)
+    label(d, (1220, 395), '红方车头局部', 24, bold=True)
+    label(d, (1220, 817), '紫色为左右 L 形挡板', 20, VIOLET, True)
+    label(d, (1220, 856), '假设中心距 %.0f mm' % (cfg['wing_spacing']*1000), 20, MUTED)
+    label(d, (48, 920), '左侧为红方目标区，右侧为白方目标区。棋子完全进入目标区才计数。', 20, MUTED)
+    label(d, (1552, 920), '车体尺寸待实测', 20, MUTED, anchor='rm')
+    return page
+
+
+def field():
+    board = Image.new('RGB', (2256, 1504), '#FFFFFF')
+    d = ImageDraw.Draw(board)
+    for x in range(0, 2256, 188):
+        d.line((x, 0, x, 1504), fill='#E6EBEB', width=2)
+    for y in range(0, 1504, 188):
+        d.line((0, y, 2256, y), fill='#E6EBEB', width=2)
+    d.line((1128, 0, 1128, 1504), '#ABBCBE', 3)
+    d.rectangle((902, 526, 1354, 978), outline='#BACCCD', width=3)
+    for x, name, color, fill in [(0, '红方', RED, '#FCE8E2'), (1955, '白方', WHITE, '#E0EFF6')]:
+        d.rectangle((x, 526, x+301, 978), fill, color, width=4)
+        label(d, (x+150, 474), name, 36, color, True, 'mm')
+    d.rectangle((0, 0, 2255, 1503), outline=INK, width=6)
+    return board
+
+
+def render(page, board, robot, f, xy, trails):
+    cfg = robot.cfg
+    page, board = page.copy(), board.copy()
+    d, b = ImageDraw.Draw(page), ImageDraw.Draw(board)
+    inset = Image.new('RGB', (664, 664), '#E5EBED')
+    zoom = ImageDraw.Draw(inset)
+    def point(p):
+        return round(p[0]*752), round((2.-p[1])*752)
+    def detail(p):
+        return round(332-p[1]*1560), round(451-p[0]*1560)
+    label(d, (1552, 61), '%05.1f  /  %d s' % (f[0], cfg['seconds']), 32, bold=True, anchor='rm')
+    d.rounded_rectangle((1220, 96, 1552, 104), 4, fill='#DCE3E5')
+    d.rectangle((1220, 96, 1220+round(332*f[0]/cfg['seconds']), 104), fill=VIOLET)
+    for i, (pose, color, n, phase) in enumerate([(f[2], RED, f[4], f[1]), (f[11], WHITE, f[12], f[14])]):
+        x = 1240+i*175
+        label(d, (x, 281), str(n), 50, color, True)
+        label(d, (x, 320), STATES.get(phase, phase), 16, MUTED)
+        trails[i].append(point(pose))
+        if len(trails[i]) > 1:
+            b.line(trails[i][-15:], '#EDB8AA' if not i else '#A4BECF', 6)
+        draw_car(b, cfg, lambda p: point(to_map(p, pose)), 752, color)
+    draw_car(zoom, cfg, detail, 1560, RED)
+    for p, piece in zip(xy, robot.initial):
+        disc(b, *point(p), cfg['piece_radius']*752, piece.color == 'red')
+        disc(zoom, *detail(local(p, f[2])), cfg['piece_radius']*1560, piece.color == 'red')
+    page.paste(board.resize((1128, 752), Image.Resampling.LANCZOS), (48, 132))
+    page.paste(inset.resize((332, 332), Image.Resampling.LANCZOS), (1220, 434))
+    return page
+
+
+def make_video(robot, output, speed, seed):
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*'mp4v'), 25., (W, H))
     if not writer.isOpened():
         raise RuntimeError('Cannot open MP4 writer')
-    # Simulation ticks are 25 Hz. Sampling every `speed` ticks gives the
-    # requested time-lapse factor while keeping the output at 25 fps.
-    step = max(1, int(round(speed)))
-    events = list(robot.events)
-    latest_event = ''
-    for frame, xy in reconstruct(robot.frames, robot.initial, step):
-        canvas = np.full((H, W, 3), (248, 250, 248), dtype=np.uint8)
-        draw_grid()
-        t, phase, q, pushes, scored, _, _, enemy_q, enemy_score = (
-            frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[11], frame[12])
-        for p, color in zip(xy, robot.initial):
-            if p is None:
-                continue
-            cv2.circle(canvas, point(p), int(R), (65, 75, 220) if color.color == 'red'
-                       else (235, 235, 235), -1)
-            cv2.circle(canvas, point(p), int(R), (35, 35, 45), 1)
-        if enemy_q:
-            car_polygon(enemy_q, .17, (120, 70, 130))
-        car_polygon(q, .17, (35, 115, 105))
-        while events and events[0][0] <= t:
-            _, name, info = events.pop(0)
-            latest_event = '%s %s' % (name, info) if info else name
-        cv2.putText(canvas, 'NEW THREE-WHEEL CAR  |  4x replay', (70, 680),
-                    cv2.FONT_HERSHEY_SIMPLEX, .65, (35, 65, 70), 2)
-        cv2.putText(canvas, 't=%6.1fs  phase=%s' % (t, phase), (850, 70),
-                    cv2.FONT_HERSHEY_SIMPLEX, .55, (35, 65, 70), 2)
-        cv2.putText(canvas, 'red inside=%d  opponent=%d' % (scored, enemy_score), (850, 105),
-                    cv2.FONT_HERSHEY_SIMPLEX, .55, (35, 65, 70), 2)
-        cv2.putText(canvas, 'pushes=%d  event=%s' % (pushes, latest_event[:34]), (850, 140),
-                    cv2.FONT_HERSHEY_SIMPLEX, .48, (35, 65, 70), 1)
-        cv2.putText(canvas, 'two forward rods on centreline', (850, 180),
-                    cv2.FONT_HERSHEY_SIMPLEX, .48, (35, 65, 70), 1)
-        writer.write(canvas)
-    writer.release()
+    page, board = background(robot.cfg, seed, speed), field()
+    trails = [], []
+    mid = False
+    try:
+        for f, xy in reconstruct(robot.frames, robot.initial, speed):
+            image = render(page, board, robot, f, xy, trails)
+            if f[0] == 0.:
+                image.save(output.with_name('new_car_first.png'))
+            if not mid and f[1] == 'push' and f[15] >= 2:
+                image.save(output.with_name('new_car_mid.png'))
+                mid = True
+            writer.write(cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR))
+        image.save(output.with_name('new_car_last.png'))
+    finally:
+        writer.release()
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT/'output/new_car_simulation_4x.mp4')
-    parser.add_argument('--speed', type=float, default=4.)
+    parser.add_argument('--speed', type=int, default=4)
+    parser.add_argument('--seed', type=int, default=3)
     args = parser.parse_args()
+    if args.speed < 1:
+        parser.error('Expected positive speed')
     cfg = new_car_settings(simulation_settings(True))
-    robot, reason = duel('red', cfg, 0, factory=Recorder, rival_cfg=cfg)
-    robot.ended = robot.now()
+    robot, reason = duel('red', cfg, args.seed, factory=Recorder, rival_cfg=cfg)
+    opponent = robot.arena.cars[1]
+    robot.frames[0][11] = opponent.track[0][1]
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    make_video(robot, robot.arena.cars[1], output, args.speed)
-    print('saved', output)
-    print('reason', reason, 'frames', len(robot.frames), 'red_inside', robot.scored(),
-          'white_inside', robot.arena.cars[1].scored())
+    make_video(robot, output, args.speed, args.seed)
+    print('saved', output, 'reason', reason, 'score', robot.scored(), opponent.scored())
 
 
 if __name__ == '__main__':

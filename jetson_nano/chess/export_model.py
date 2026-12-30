@@ -13,7 +13,7 @@ def main():
     home = Path.home() / 'Desktop/ultralytics-main/ultralytics/models/yolo/detect'
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('weights', nargs='?', type=Path,
-                        default=home / 'runs/detect/train7/weights/last.pt')
+                        default=home / 'runs/detect/train8/weights/best.pt')
     args = parser.parse_args()
     height,width = 640,640
     # Ultralytics exports next to the .pt. Keep training runs read-only.
@@ -22,7 +22,17 @@ def main():
         shutil.copyfile(str(args.weights), str(src))
         model = YOLO(str(src))
         ckpt = model.ckpt
-        info = dict(source='/'.join(args.weights.parts[-3:]), epoch=ckpt.get('epoch', -1)+1,
+        epoch = ckpt.get('epoch', -1) + 1
+        # Stripped best.pt files store epoch=-1 but retain the matching validation row.
+        if not epoch:
+            metric = 'metrics/mAP50-95(B)'
+            history = ckpt.get('train_results') or {}
+            score = (ckpt.get('train_metrics') or {}).get(metric)
+            matches = [e for e, value in zip(history.get('epoch', []), history.get(metric, []))
+                       if score is not None and score == value]
+            if len(matches) == 1:
+                epoch = int(matches[0])
+        info = dict(source='/'.join(args.weights.parts[-3:]), epoch=epoch,
                     date=ckpt.get('date'), classes=['red', 'white'],
                     weights_sha256=hashlib.sha256(src.read_bytes()).hexdigest())
         if model.names != {0: 'red', 1: 'white'}:

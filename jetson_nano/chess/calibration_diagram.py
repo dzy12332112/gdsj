@@ -60,7 +60,7 @@ def draw_placement(canvas, face, diagram):
         text(146, 26, '手持摆放  ·  镜头视角', MINT, 16, 'bold')
         canvas.create_rectangle(16, 76, 276, 244, fill=INK, outline=GUIDE)
         for a, b in ((146, 76), (16, 160)):
-            canvas.create_line(a, b, 292-a, 320-b, dash=(4, 5), fill=GUIDE)
+            canvas.create_line(a, b, 292-a, 320-b, dash=(5, 5), width=2, fill=GUIDE)
         checkerboard(canvas, x, y, width, tilt)
         text(146, 274, title, PAPER, 16, 'bold')
         text(146, 309, '橙色边靠近镜头' if tilt else '保持棋盘四边完整可见', GOLD if tilt else MUTED)
@@ -72,7 +72,7 @@ def draw_placement(canvas, face, diagram):
     centre, front = 162, 246
     x, edge = centre-left*4, front-round(cm*1.05+29)
     # Car front points up. Positive left is the driver's left.
-    canvas.create_line(centre, 65, centre, 346, dash=(4, 4), fill=GUIDE)
+    canvas.create_line(centre, 65, centre, 346, dash=(5, 4), width=2, fill=GUIDE)
     canvas.create_rectangle(112, front+6, 212, 339, fill='#344e62', outline=GUIDE)
     for dx in (-58, 46):
         for y in (264, 306):
@@ -82,8 +82,8 @@ def draw_placement(canvas, face, diagram):
     canvas.create_line(centre-58, front, centre+58, front, width=5, fill=MINT)
     text(51, front+20, '推杆前沿', MINT, 13)
     checkerboard(canvas, x, edge-28, 80)
-    canvas.create_line(50, front, centre-58, front, fill=MINT, dash=(3, 3))
-    canvas.create_line(50, edge, x-40, edge, fill=GOLD, dash=(3, 3))
+    canvas.create_line(50, front, centre-58, front, fill=MINT, dash=(4, 3), width=2)
+    canvas.create_line(50, edge, x-40, edge, fill=GOLD, dash=(4, 3), width=2)
     canvas.create_line(x-40, edge, x+40, edge, fill=GOLD, width=3)
     canvas.create_line(50, edge, 50, front, fill=GOLD, arrow='both', width=2)
     mid = (front+edge)//2
@@ -94,5 +94,5 @@ def draw_placement(canvas, face, diagram):
         label = '向车%s偏移 %d cm' % ('左' if left > 0 else '右', abs(left))
     text(146, 49, label, PAPER)
     if left:
-        canvas.create_line(x, edge+5, x, edge+27, fill=MINT, dash=(2, 2))
+        canvas.create_line(x, edge+5, x, edge+27, fill=MINT, dash=(3, 2), width=2)
         canvas.create_line(centre, edge+22, x, edge+22, arrow='last', fill=MINT, width=2)

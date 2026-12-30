@@ -35,6 +35,9 @@ MATCH_WINDOW = 5         # 仅在途允许最近五帧中有两帧略低于匹�
 START_WINDOW = 8         # 弱匹配起步只使用连续、停稳后的扫描
 START_DISTANCE = .60     # 离开起点后须恢复正常匹配（米）
 HOLD_REASON = 'paused for laser/map alignment'
+EXPLORE_REASON = 'low-speed exploration while aligning'
+EXPLORE_SPEED = .48
+EXPLORE_YAW = .30
 APPROACH_DECEL = 1.0     # 到点减速曲线的试用值（m/s²），并非实测制动能力
 APPROACH_MARGIN = .20    # 在目标前留一段低速行驶距离（米），不改变 DWA 到点容差
 APPROACH_DELAY = .35     # 预留扫描、定位与下一次规划周期的时间（秒）
@@ -302,6 +305,7 @@ class Monitor(object):
         self.escape_origin = None
         self.stall = None
         self.motion = None
+        self.explore_ready = False
         self.estimates = self.matches = 0
         self.score = 0.
 
@@ -431,6 +435,9 @@ class Monitor(object):
         # 初始化后至少收到两次有效定位估计，才开始累计连续匹配帧数。
         valid = (self.seed is not None and stamp > self.seed and self.estimates >= 2 and
                  self.grid.free(*base[:2]))
+        self.explore_ready = bool(self.goal_xy is not None and valid and not gap and
+                                  not self.uncertain() and
+                                  self.score >= .60*self.min_match)
         good = (valid and not self.uncertain() and self.score >= self.min_match and
                 (self.resume_stamp is None or stamp >= self.resume_stamp))
         self.matches = self.matches + 1 if good else 0
@@ -493,7 +500,10 @@ class Monitor(object):
             return HOLD_REASON
         if (self.matches < 3 and (starting or self.goal_xy is None or not self.tracking)
                 and not (self.goal_xy is None and self.stable_start(ros_now))):
-            return 'check laser/map alignment'
+            # Keep an active goal alive and let the planner provide a cautious
+            # command. A moving scan can recover alignment when a static scan
+            # cannot. Hard sensor and chassis faults are still handled above.
+            return EXPLORE_REASON if self.explore_ready else 'check laser/map alignment'
         if starting and (self.idle_since is None or now-self.idle_since < .35):
             return 'waiting for standstill'
         return ''
@@ -904,7 +914,22 @@ class Navigation(object):
                 if reason:
                     self.stop(reason)
                 return
-            if reason == HOLD_REASON:
+            if reason == EXPLORE_REASON:
+                if self.client.get_state() == GoalStatus.ACTIVE:
+                    m = self.monitor
+                    speed = math.hypot(v[0], v[1])
+                    if speed:
+                        scale = min(1., EXPLORE_SPEED / speed)
+                        if abs(v[2] * scale) > EXPLORE_YAW:
+                            scale = EXPLORE_YAW / abs(v[2])
+                        v = tuple(a * scale for a in v)
+                    msg = Twist()
+                    msg.linear.x, msg.linear.y, msg.angular.z = v
+                    self.out.publish(msg)
+                    m.command = now, v
+                    self.last_motion = now if any(v) else None
+                    self.result = EXPLORE_REASON
+            elif reason == HOLD_REASON:
                 if self.result == HOLD_REASON or self.client.get_state() == GoalStatus.ACTIVE:
                     self.pause_alignment(now)
             elif reason:
@@ -939,13 +964,22 @@ class Navigation(object):
             reason = self.reason(starting=self.sent is None)
             if self.sent is not None:
                 state = self.client.get_state()
-                if reason and reason != HOLD_REASON:
+                if reason and reason not in (HOLD_REASON, EXPLORE_REASON):
                     self.stop(reason)
                 elif (reason == HOLD_REASON and self.monitor.escape is None and
                       (state in (GoalStatus.PENDING, GoalStatus.ACTIVE) or
                        (self.result == HOLD_REASON and state in
                         (GoalStatus.PREEMPTED, GoalStatus.ABORTED, GoalStatus.RECALLED)))):
                     self.resume_alignment(now, ros_now)
+                elif reason == EXPLORE_REASON and state not in (GoalStatus.PENDING, GoalStatus.ACTIVE):
+                    # A planner abort during weak matching is recoverable. Keep
+                    # the user goal and ask move_base to replan from the latest
+                    # pose instead of ending the navigation session.
+                    if self.saved_goal is not None:
+                        self.saved_goal.target_pose.header.stamp = rospy.Time.now()
+                        self.client.send_goal(self.saved_goal)
+                        self.sent = now
+                        self.result = EXPLORE_REASON + ', replanning'
                 elif state not in (GoalStatus.PENDING, GoalStatus.ACTIVE):
                     if state == GoalStatus.SUCCEEDED:
                         self.stop('arrived')

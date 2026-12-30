@@ -1,4 +1,7 @@
 import tempfile
+import multiprocessing
+import threading
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import patch, Mock
@@ -16,6 +19,101 @@ except ImportError:
 
 
 class GuideTests(unittest.TestCase):
+    def test_popup_reads_newest_frame_and_discards_stale_or_wrong_mode(self):
+        from calibration_preview import LatestFrame
+        ctx = multiprocessing.get_context('spawn')
+        frames = LatestFrame(ctx, (1920, 1080), True)
+        self.assertEqual(frames.size, (640, 360))
+        raw = np.zeros((360, 640, 3), np.uint8)
+        frames.put(time.monotonic(), False, raw)
+        raw[:] = 55
+        frames.put(time.monotonic(), False, raw)
+        shown = frames.take(False)
+        self.assertTrue((shown == 55).all())
+        raw[:] = 22
+        frames.put(time.monotonic(), True, raw)
+        self.assertIsNone(frames.take(False))
+        self.assertTrue((shown == 55).all())
+        frames.put(time.monotonic()-1, True, raw)
+        self.assertIsNone(frames.take(True))
+        self.assertEqual(LatestFrame(ctx, (1280, 720), False).size, (1280, 720))
+
+    def test_preview_does_not_wait_for_or_accumulate_searches(self):
+        start, release = threading.Event(), threading.Event()
+        def detect(*args, **kwargs):
+            start.set()
+            release.wait(2)
+        preview = guide.Preview(Mock(), [1920, 1080])
+        raw = np.zeros((1080, 1920, 3), np.uint8)
+        try:
+            with patch('calibration_preview.corners', side_effect=detect) as detector:
+                preview.display(raw, False, (640, 360))
+                self.assertTrue(start.wait(1))
+                image = preview.display(raw, False, (640, 360))
+                self.assertTrue(preview._detector.is_alive())
+                detector.assert_called_once()
+                self.assertEqual(image.shape, (360, 640, 3))
+                self.assertTrue(image.any())
+                self.assertFalse(preview.display(raw, True, (640, 360)).any())
+                self.assertFalse(raw.any())
+        finally:
+            release.set()
+            preview.close()
+
+    def test_thick_guides_leave_raw_frame_unchanged(self):
+        preview = guide.Preview(Mock(), [1920, 1080])
+        raw = np.zeros((1080, 1920, 3), np.uint8)
+        try:
+            preview.set_guide((.25, .25, .75, .75), label='MOVE')
+            frame = preview.display(raw, False, (640, 360))
+            self.assertTrue((frame[179:182, 5, 1] > 150).all())
+            self.assertTrue((frame[5, 319:322, 1] > 150).all())
+            self.assertTrue((frame[88:93, 165, 2] > 150).all())
+            self.assertFalse(frame[180, 15].any())
+            self.assertFalse(preview.display(raw, True, (640, 360)).any())
+            self.assertFalse(raw.any())
+        finally:
+            preview.close()
+
+    def test_distant_board_uses_bounded_search_and_native_coordinates(self):
+        raw = np.full((1080, 1920, 3), 210, np.uint8)
+        for i in range(7):
+            for j in range(10):
+                if (i+j)%2 == 0:
+                    raw[70+i*11:81+i*11, 1030+j*28:1058+j*28] = 10
+        expected = [[1029.5+28*j, 69.5+11*i] for i in range(1, 7) for j in range(1, 10)]
+        with patch.object(cv2, 'findChessboardCorners', wraps=cv2.findChessboardCorners) as search:
+            np.testing.assert_allclose(guide.corners(raw), expected, atol=.6)
+            self.assertIsNone(guide.corners(np.zeros_like(raw)))
+            self.assertTrue(all(c[0][0].size <= 384*288 for c in search.call_args_list))
+
+    def test_top_edge_board_needs_all_six_inner_rows(self):
+        raw = np.full((1080, 1920), 215, np.uint8)
+        for i in range(7):
+            for j in range(10):
+                if (i+j)%2 == 0:
+                    raw[i*8:i*8+8, 830+j*23:853+j*23] = 10
+        expected = [[829.5+23*j, 7.5+8*i] for i in range(6) for j in range(1, 10)]
+        with patch.object(cv2, 'findChessboardCorners', wraps=cv2.findChessboardCorners) as search:
+            np.testing.assert_allclose(guide.corners(raw), expected, atol=.6)
+            self.assertIsNone(guide.corners(raw[9:]))
+            self.assertTrue(all(c[0][0].size <= 384*288 for c in search.call_args_list))
+
+    def test_capture_waits_for_all_png_writes_and_propagates_failure(self):
+        stream = Mock(spec=guide.Preview)
+        stream.window = Mock()
+        frames = [np.full((36, 64, 3), i, np.uint8) for i in range(5)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guide, 'corners', return_value=np.zeros((54, 2))):
+            stream.read.side_effect = [(True, frame) for frame in frames]
+            result = guide.capture(stream, (64, 36), Path(tmp), 'mount', 4)
+            self.assertEqual(result.shape, (4, 54, 2))
+            for i in range(4):
+                photo = cv2.imread(str(Path(tmp)/('mount-%d.png' % i)))
+                np.testing.assert_array_equal(photo, frames[i+1])
+            stream.read.side_effect = [(True, frame) for frame in frames]
+            with patch.object(cv2, 'imwrite', return_value=False), self.assertRaises(OSError):
+                guide.capture(stream, (64, 36), Path(tmp), 'mount', 4)
+
     def test_inner_corner_overlay(self):
         for size in ((1280, 720), (640, 480)):
             for i in range(6):
@@ -54,29 +152,31 @@ class GuideTests(unittest.TestCase):
         floor_samples = []
         s, c = np.sin(.42), np.cos(.42)
         r = np.array([[0., -1, 0], [-s, 0, -c], [c, 0, -s]])
-        for gap, left in [(40, 0), (50, 0)]+list(guide.CHECKS):
-            world = geometry.board_points(cfg['bar_x']+gap/100., left/100.)
+        checks = [10, 20, 30, 50, 60, 70, 80]
+        for gap in range(10, 81, 10):
+            world = geometry.board_points(cfg['bar_x']+gap/100.)
             floor_samples.extend([cv2.projectPoints(world, cv2.Rodrigues(r)[0],
                           -r.dot([.058, -.013, .203]), k, None)[0].reshape(-1, 2)]*4)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stream = Mock()
-            with patch.object(guide, 'ROOT', root), patch.object(geometry, 'ROOT', root), \
-                    patch.object(guide, 'settings', return_value=cfg), patch('sys.argv', ['guide', '--manual']), \
-                    patch.object(guide, 'open_camera', return_value=stream), \
-                    patch.object(guide, 'read_frame'), patch.object(cv2, 'imwrite', return_value=True), \
-                    patch.object(guide, 'corners', side_effect=handheld+floor_samples), patch('builtins.input', return_value=''), \
-                    patch.object(guide, 'pose_check', return_value=(True, '')), \
+            with patch.multiple(guide, ROOT=root, settings=Mock(return_value=cfg),
+                                open_camera=Mock(return_value=stream), read_frame=Mock(),
+                                corners=Mock(side_effect=handheld+floor_samples),
+                                pose_check=Mock(return_value=(True, ''))), \
+                    patch.object(geometry, 'ROOT', root), patch('sys.argv', ['guide', '--manual']), \
+                    patch.object(cv2, 'imwrite', return_value=True), patch('builtins.input', return_value=''), \
                     patch('builtins.print'), patch.dict(os.environ, DISPLAY='', SSH_CONNECTION=''):
                 guide.main()
                 stream.release.assert_called_once()
                 data = geometry.load_camera(cfg)
-                self.assertEqual(len(data['checks']), 1)
+                self.assertEqual([round((t['gap']+cfg['wheel_x']-cfg['bar_x'])*100)
+                                  for t in data['checks']], checks)
                 self.assertEqual(data['front_gap'], .40)
                 self.assertAlmostEqual(data['gap']+cfg['wheel_x'], cfg['bar_x']+.40)
                 np.testing.assert_allclose(data['center'], [.058, -.013, .203], atol=.0001)
                 np.testing.assert_allclose(guide.verified_range(data, cfg),
-                                           [cfg['wheel_x']+.42, cfg['wheel_x']+.62+.138])
+                                           [cfg['bar_x']+.10, cfg['bar_x']+.80+.138])
                 with self.assertRaises(ValueError):
                     guide.verified_range(data, dict(cfg, bar_x=cfg['bar_x']+.01))
                 self.assertTrue(all(t['passed'] for t in data['checks']))
@@ -86,12 +186,12 @@ class GuideTests(unittest.TestCase):
                         guide.saved_lens(size, number)
                 modified = saved.stat().st_mtime_ns
                 for argv, choice in ((['guide', '--mount-only'], ''), (['guide'], 'e')):
-                    with patch('sys.argv', argv), patch('builtins.input', side_effect=[choice]+['']*4), \
+                    with patch('sys.argv', argv), patch('builtins.input', side_effect=[choice]+['']*(len(checks)+3)), \
                             patch.object(guide, 'corners', side_effect=floor_samples), \
                             patch.object(guide, 'lens', side_effect=AssertionError('lens called')):
                         guide.main()
                     self.assertEqual(saved.stat().st_mtime_ns, modified)
-                    self.assertEqual(len(geometry.load_camera(cfg)['checks']), 1)
+                    self.assertEqual(len(geometry.load_camera(cfg)['checks']), len(checks))
                 old = [p.read_bytes() for p in sorted(root.glob('*.json'))]
                 with patch.object(guide, 'load_camera', side_effect=ValueError), self.assertRaises(ValueError):
                     guide.install_extrinsics(dict(data, down_deg=17.), cfg, root/'captures')
@@ -108,21 +208,23 @@ class GuideTests(unittest.TestCase):
                 with patch.dict(os.environ, DISPLAY='localhost:10.0'), patch('sys.argv', ['guide']), \
                         patch('calibration_preview.Window') as popup, patch.object(guide, 'time', clock), \
                         patch('builtins.input', side_effect=AssertionError('terminal prompt')), \
-                        patch.object(guide, 'corners', side_effect=sequence), \
-                        patch.object(guide, 'pose_check', return_value=(True, '')):
+                        patch.object(guide, 'corners', side_effect=sequence):
                     popup.return_value.show.return_value = ''
                     popup.return_value.skip_requested.return_value = False
                     guide.main()
                     calls = [c[0] for c in popup.return_value.show.call_args_list if c[1].get('wait', True)]
                     questions = [c for c in calls if c[-1]]
-                    self.assertEqual(len(questions), 7)
+                    self.assertEqual(len(questions), len(checks)+5)
                     self.assertIn('内参拟合完成', questions[1][1])
                     self.assertEqual(questions[1][3][''], '安装内参并继续')
                     self.assertIn('推杆前沿', questions[2][1])
-                    self.assertIn('40 cm', questions[2][1])
-                    self.assertIn('60 cm', questions[3][1])
-                    self.assertIn('超差', questions[4][0])
-                    self.assertEqual(questions[5][3][''], '确认安装外参')
+                    self.assertIn('第 1/8 站', questions[2][1])
+                    self.assertIn('10 cm', questions[2][1])
+                    self.assertIn('20 cm', questions[3][1])
+                    for i, cm in enumerate(range(10, 81, 10), 1):
+                        self.assertIn('%d cm' % cm, questions[1+i][1])
+                    self.assertIn('7/7', questions[-2][1])
+                    self.assertEqual(questions[-2][3][''], '确认安装外参')
                     self.assertIn('外参已安装', questions[-1][0])
                     self.assertEqual(geometry.load_camera(cfg)['views'], 8)
                     popup.return_value.close.assert_called_once()
@@ -259,7 +361,8 @@ class GuideTests(unittest.TestCase):
 
     def test_skip_mount_and_unseen_checks(self):
         cfg = dict(geometry.settings(), wheel_x=.13, bar_x=.15)
-        for mount, answers in ((50, ['s', '', '']), (40, ['', '', ''])):
+        for skipped, mount in enumerate(guide.MOUNT_CHOICES):
+            answers = ['s']*skipped + ['']*(8-skipped)
             def measurement(data, samples, gap, left):
                 return dict(gap=gap, left=left, passed=True, mean_mm=1., max_mm=2.)
             with patch.object(guide, 'prompt', side_effect=answers), patch.object(guide, 'capture', return_value=[1]) as capture, \
@@ -268,10 +371,23 @@ class GuideTests(unittest.TestCase):
                     patch.object(guide, 'check', side_effect=measurement), patch('builtins.print'):
                 data = guide.floor(Mock(), cfg, Path('.'), {'intrinsic_rms': .25})
                 self.assertAlmostEqual(fit.call_args[0][3], mount/100.)
-                self.assertEqual(len(data['skipped_checks']), 0)
-                self.assertEqual(capture.call_count, 2)
+                self.assertEqual([t['front_cm'] for t in data['skipped_checks']], list(range(10, mount, 10)))
+                self.assertEqual(capture.call_count, 8-skipped)
                 self.assertEqual([(round((t['gap']-.02)*100), round(t['left']*100))
-                                  for t in data['checks']], [(60, 0)])
+                                  for t in data['checks']], [(cm, 0) for cm in range(10, 81, 10)
+                                                              if cm != mount])
+
+    def test_farthest_mount_retries_only_skipped_80_cm(self):
+        cfg = dict(geometry.settings(), wheel_x=.13, bar_x=.15)
+        data = dict(size=cfg['image_size'], wheel_x=.13, gap=.72, checks=[])
+        answers = ['s', '', '']
+        def measure(data, samples, gap, left):
+            return dict(gap=gap, left=left, passed=True, mean_mm=1., max_mm=2.)
+        with patch.object(guide, 'prompt', side_effect=answers), patch.object(guide, 'capture') as capture, \
+                patch.object(guide, 'check', side_effect=measure), patch('builtins.print'):
+            self.assertTrue(guide.check_stations(Mock(), cfg, Path('.'), data, 70))
+        self.assertEqual([c[0][3] for c in capture.call_args_list], ['check-80-0'])
+        self.assertEqual([t['front_cm'] for t in data['skipped_checks']], list(range(10, 70, 10)))
 
     def test_skip_cannot_erase_failure_or_bypass_range(self):
         cfg = dict(geometry.settings(), wheel_x=.13, bar_x=.15)
@@ -354,13 +470,27 @@ class GuideTests(unittest.TestCase):
         self.addCleanup(root.destroy)
         answers, cancelled = [], []
         panel = CalibrationPanel(root, answers.append, lambda: cancelled.append(True))
-        panel.draw(np.zeros((360, 640, 3), np.uint8))
+        panel.view_width, panel.view_height = 960, 580
+        panel.draw(np.zeros((360, 640, 3), np.uint8), (1920, 1080))
         panel.show(1, '准备', '手持棋盘', '四边完整入镜',
                    {'': '全程自动', 'c': '续拍 8 张', 'i': '只标内参', 'e': '只标外参'})
         root.update()
         root.focus_force()
         root.update()
-        self.assertEqual(panel.view.image.width(), 640)
+        self.assertEqual(panel.display_size, (960, 540))
+        self.assertEqual(panel.view.image.width(), 960)
+        image = panel.view.image
+        panel.x11 = False  # Check the Tk fallback even when XRender is available.
+        panel.draw(np.full((360, 640, 3), 80, np.uint8), limit=384)
+        self.assertIs(panel.view.image, image)
+        self.assertEqual(panel.view.image.width(), 960)
+        self.assertEqual(panel.view.image.height(), 540)
+        self.assertEqual(panel.view.image.get(120, 60), (80, 80, 80))
+        panel.x11 = Mock()
+        panel.draw(np.zeros((360, 640, 3), np.uint8), limit=384)
+        transfer, viewport = panel.x11.draw.call_args[0]
+        self.assertEqual(transfer.shape[:2], (216, 384))
+        self.assertEqual(viewport, (960, 540))
         panel.toggle.invoke()
         self.assertTrue(panel.original.is_set())
         panel.toggle.invoke()
@@ -376,10 +506,10 @@ class GuideTests(unittest.TestCase):
         root.event_generate('<KeyPress-s>')
         self.assertEqual(answers[-1], (2, 's'))
         panel.last_submit = -1
-        panel.show(3, '外参', '摆板', '保持静止', {'': '拍摄 40 cm'}, ('floor', 40, 0))
+        panel.show(3, '外参', '摆板', '保持静止', {'': '拍摄 10 cm'}, ('floor', 10, 0))
         labels = [panel.sketch.itemcget(item, 'text') for item in panel.sketch.find_all()
                   if panel.sketch.type(item) == 'text']
-        self.assertIn('40 cm', labels)
+        self.assertIn('10 cm', labels)
         panel.buttons[0].invoke()
         self.assertEqual(answers[-1], (3, ''))
         panel.show(4, '复测', '摆板', '', {'': '拍摄', 'm': '重做外参'})

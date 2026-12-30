@@ -11,6 +11,7 @@ from match import Halt, Match
 from strategy import Piece, CENTER, start_pose, dist, in_goal, local, mirror, other, to_map
 from sim_camera import SyntheticCamera
 from servo import consensus, map_pieces
+from wings import PlateContacts, configure_wings
 
 
 def scatter(seed, r):
@@ -34,6 +35,7 @@ class Pitch:
         self.initial = scatter(seed, cfg['piece_radius'])
         self.xy = np.array([p.xy for p in self.initial])
         self.pair = np.triu_indices(len(self.initial), 1)
+        self.plates = PlateContacts(cfg) if cfg.get('pushrod_mode') == 'side_wings' else None
         self.t = 0.
         self.q = start_pose(team)
         self.phase, self.track, self.touched, self.sweeps = 'start', [], set(), []
@@ -47,6 +49,8 @@ class Pitch:
         self.locks, self.first_seen = 0, None
         self.arena, self.rival, self.events = None, None, []
         self.interlocks = 0
+        self.collisions = 0
+        self.collision_bump = False
         # Evaluation only. Count simultaneous bar contacts, not every disc
         # the planner nominated or a disc moved indirectly by its neighbours.
         self.indicators = []
@@ -169,7 +173,7 @@ class Pitch:
         turn = self.sign*e*.18*speed
         body = ((1.-.15*e)*x-slip*y, (1.-.10*e)*y+slip*x)
         self.q = to_map((dt*body[0], dt*body[1]), self.q)+(self.q[2]+dt*(w+turn),)
-        if self.phase == 'push' and self.probe:
+        if self.phase == 'push' and self.probe and not self.plates:
             x, y = local(self.probe[0], self.q)
             if x <= self.cfg['bar_x']+self.cfg['piece_radius']:
                 self.errors.append(abs(y-self.probe[1])*1000)
@@ -180,8 +184,8 @@ class Pitch:
 
     def resolve(self):
         # Quasi-static floor friction: discs come to rest after each increment.
-        # Enforce unilateral contacts with the moving segment, a round chassis
-        # proxy and other discs. No score is awarded just for selecting a lane.
+        # The historical bars have a round body proxy. The Y car uses the full
+        # perimeter and both L brackets, including during approach and retreat.
         cfg, q, xy = self.cfg, self.q, self.xy
         r, half = cfg['piece_radius'], cfg['bar_width']/2
         dual = cfg.get('pushrod_mode') == 'dual_centerline'
@@ -197,16 +201,33 @@ class Pitch:
         body = q[:2]-.025*u
         body_r = min(.118, cfg['bar_x']-.02)
         i, j = self.pair
+        if self.plates and self.phase == 'push' and self.probe:
+            x, y = local(self.probe[0], q)
+            if self.plates.project(np.array([x]), np.array([y])):
+                self.errors.append(abs(y-self.probe[1])*1000)
+                self.probe = None
         for _ in range(8):
             changed = False
-            if dual:
+            contacts = []
+            if self.plates:
+                delta = xy-q[:2]
+                hit = self.plates.project(delta.dot(u), delta.dot(n), -1.e-6)
+                if hit:
+                    (indices,), dx, dy, _edges = hit
+                    changed = True
+                    if self.phase != 'push':
+                        self.touched.update(indices)
+                    xy[indices] += dx[:, None]*u+dy[:, None]*n
+            elif dual:
                 along = np.clip((xy-q[:2]).dot(u), 0., cfg['bar_x'])
                 contacts = [(xy-(q[:2] + along[:, None]*u + offset*n), r+rod_r)
                             for offset in offsets]
             else:
                 side = np.clip((xy-bar).dot(n), -half, half)
                 contacts = [(xy-bar-side[:, None]*n, r)]
-            for v, rad in contacts + [(xy-body, r+body_r)]:
+            if not self.plates:
+                contacts.append((xy-body, r+body_r))
+            for v, rad in contacts:
                 d = np.linalg.norm(v, axis=1)
                 hit = d < rad-1e-6
                 if hit.any():
@@ -227,7 +248,14 @@ class Pitch:
             np.clip(xy, [r, r], [3.-r, 2.-r], out=xy)
         if self.phase == 'push' and self.indicators:
             across, ahead = (xy-bar).dot(n), (xy-bar).dot(u)
-            if dual:
+            if self.plates:
+                delta = xy-q[:2]
+                hit = self.plates.project(delta.dot(u), delta.dot(n), .0015)
+                if hit:
+                    # Nose, sloping sides and transverse returns carry a load.
+                    # Brushing a longitudinal plate alone does not count.
+                    self.carried = int(self.plates.supports[hit[3]].sum())
+            elif dual:
                 carried = np.logical_or.reduce([(np.abs(across-offset) <= r+rod_r) &
                                                 (np.abs(ahead-r-rod_r) <= .003)
                                                 for offset in offsets])
@@ -290,10 +318,27 @@ def mixed_scene(team, seed=0, factory=Pitch):
     return car, reason
 
 
-def new_car_settings(cfg):
-    """Apply the triangular three-wheel chassis with two forward centreline rods."""
+def new_car_settings(cfg, aggressive=None):
+    """Photo-based Y car, with the speed limits of the selected simulation."""
+    if aggressive is None:
+        return configure_wings(cfg)
+    if isinstance(aggressive, str):
+        policy = aggressive
+    else:
+        policy = 'aggressive' if aggressive else 'defensive'
+    raw = dict(cfg)
+    push_through = policy in ('aggressive', 'balanced')
+    raw['new_car'] = dict(cfg['new_car'],
+                          rival_policy=policy,
+                          collision_mode='push_through' if push_through else 'interlock',
+                          aggressive_attack=policy == 'aggressive')
+    return configure_wings(raw)
+
+
+def centerline_settings(cfg):
+    """Previous narrow-rod hypothesis for repeatable comparisons."""
     cfg = dict(cfg)
-    preset = cfg.get('new_car', {})
+    preset = cfg['centerline']
     cfg['pushrod_mode'] = preset.get('pushrod_mode', 'dual_centerline')
     cfg['pushrod_spacing'] = preset.get('pushrod_spacing', .050)
     cfg['pushrod_width'] = preset.get('pushrod_width', .018)
@@ -319,12 +364,20 @@ def main():
     parser.add_argument('--trips', type=int, help='Default full duel, one trip with --solo. 0 runs to deadline')
     parser.add_argument('--solo', action='store_true', help='single vehicle benchmark')
     parser.add_argument('--standard', action='store_true', help='Original speeds and narrow centre bar')
-    parser.add_argument('--new-car', action='store_true',
-                        help='Three-wheel chassis with two forward centreline pushrods')
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument('--new-car', action='store_true', help='Y chassis with two L-shaped side plates')
+    model.add_argument('--centerline', action='store_true', help='Historical central rods')
+    rival_mode = parser.add_mutually_exclusive_group()
+    rival_mode.add_argument('--reckless', action='store_true',
+                            help='Do not yield to the rival. Push through after contact and attack its goal')
+    rival_mode.add_argument('--balanced', action='store_true',
+                            help='Avoid the rival while travelling, allow contact only on a push line')
+    rival_mode.add_argument('--defensive', action='store_true',
+                            help='Keep rival yielding and avoidance behavior')
     parser.add_argument('--rod-spacing', type=float,
-                        help='New-car pushrod centre spacing in metres')
+                        help='Plate or historical rod centre spacing in metres')
     parser.add_argument('--rod-support-margin', type=float,
-                        help='New-car lateral contact margin beyond rod radius')
+                        help='Legacy --centerline margin beyond rod radius')
     parser.add_argument('--new-push-speed', type=float,
                         help='New-car push speed in metres per second')
     parser.add_argument('--vehicle-limits', action='store_true', help='Compatibility flag: simulations always use vehicle limits')
@@ -342,8 +395,22 @@ def main():
     if args.runs < 1 or args.trips < 0 or (args.weight is not None and not 0 <= args.weight <= 1):
         parser.error('Expected runs >=1, trips >=0 and weight in [0,1]')
     cfg = simulation_settings(not args.standard)
+    if args.rod_support_margin is not None and not args.centerline:
+        parser.error('--rod-support-margin requires --centerline')
+    if (args.rod_spacing is not None or args.new_push_speed is not None) and not (args.new_car or args.centerline):
+        parser.error('Select --new-car or --centerline')
     if args.new_car:
-        cfg = new_car_settings(cfg)
+        if args.rod_spacing is not None:
+            cfg['new_car'] = dict(cfg['new_car'], wing_spacing=args.rod_spacing)
+        try:
+            mode = ('aggressive' if args.reckless else
+                    'defensive' if args.defensive else
+                    'balanced' if args.balanced else None)
+            cfg = new_car_settings(cfg, mode)
+        except ValueError as exc:
+            parser.error(str(exc))
+    elif args.centerline:
+        cfg = centerline_settings(cfg)
         if args.rod_spacing is not None:
             if not .01 <= args.rod_spacing <= .12:
                 parser.error('Expected rod-spacing in .01.. .12 m')
@@ -353,13 +420,12 @@ def main():
             if not 0 <= args.rod_support_margin <= .05:
                 parser.error('Expected rod-support-margin in 0.. .05 m')
             cfg['pushrod_support_margin'] = args.rod_support_margin
-        if args.new_push_speed is not None:
-            if not .05 <= args.new_push_speed <= .40:
-                parser.error('Expected new-push-speed in .05.. .40 m/s')
-            cfg['push_speed'] = args.new_push_speed
-            cfg['capture_speed'] = min(cfg['capture_speed'], args.new_push_speed)
-            cfg['travel_speed'] = max(args.new_push_speed, min(cfg['travel_speed'],
-                                                               args.new_push_speed + .20))
+    if args.new_push_speed is not None:
+        if not .05 <= args.new_push_speed <= min(cfg['travel_speed'], .40):
+            parser.error('Push speed must be 0.05..0.40 m/s and no faster than travel')
+        cfg['push_speed'] = args.new_push_speed
+        cfg['capture_speed'] = min(cfg['capture_speed'], args.new_push_speed)
+    rival_cfg = dict(cfg)
     if args.attack_after is not None:
         if not 0 <= args.attack_after <= 120:
             parser.error('Expected attack-after in 0..120')
@@ -372,19 +438,6 @@ def main():
         cfg['attack_enabled'] = False
     if args.weight is not None:
         cfg['own_weight'] = args.weight
-    rival_cfg = simulation_settings(not args.standard)
-    if args.new_car:
-        rival_cfg = new_car_settings(rival_cfg)
-        if args.rod_spacing is not None:
-            rival_cfg['pushrod_spacing'] = args.rod_spacing
-            rival_cfg['pushrod_offsets'] = (-args.rod_spacing/2, args.rod_spacing/2)
-        if args.rod_support_margin is not None:
-            rival_cfg['pushrod_support_margin'] = args.rod_support_margin
-        if args.new_push_speed is not None:
-            rival_cfg['push_speed'] = args.new_push_speed
-            rival_cfg['capture_speed'] = min(rival_cfg['capture_speed'], args.new_push_speed)
-            rival_cfg['travel_speed'] = max(args.new_push_speed, min(rival_cfg['travel_speed'],
-                                                                      args.new_push_speed + .20))
     for team in (('red', 'white') if args.team == 'both' else (args.team,)):
         counts = Counter()
         errors = []
@@ -396,8 +449,9 @@ def main():
                 p, why = duel(team, cfg, seed, args.trips or None, args.error,
                               not args.no_servo, rival_cfg=rival_cfg)
                 rival = p.arena.cars[1]
-                print('duel %s seed=%d score=%d:%d separation=%.3fm bumper_ticks=%d' %
-                      (team, seed, p.scored(), rival.scored(), p.arena.closest, p.interlocks))
+                print('duel %s seed=%d score=%d:%d separation=%.3fm bumper_ticks=%d collisions=%d' %
+                      (team, seed, p.scored(), rival.scored(), p.arena.closest, p.interlocks,
+                       p.collisions + rival.collisions))
                 for car in p.arena.cars:
                     print(car.team, car.events, car.reason, 'decision end', car.ended, 'peak simultaneous', car.peak)
                 counts.update(rival_inside=rival.scored(), bumper_ticks=p.interlocks)

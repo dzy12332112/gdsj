@@ -10,54 +10,18 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 
 # On Melodic, do not import ROS's Python 2 cv2.so into this Python 3 process.
 # Keep PYTHONPATH in the environment for the ROS child.
 sys.path[:] = [p for p in sys.path if '/python2.7/' not in p]
 
-from calibrate import open_camera, read_frame, verified_range
+from calibrate import verified_range
 from geometry import Camera, ROOT, load_camera, settings, simulation_settings
 from match import Match, Halt
 from strategy import Piece, angle, dist, start_pose
 from servo import View, consensus, interpolate, map_pieces
-from vision import backend, detect, locate
-
-
-class Video:
-    def __init__(self, index, size):
-        self.stream = open_camera(index, size)
-        self.size, self.stopped, self.latest = size, False, None
-        self.error = None
-        self.thread = threading.Thread(target=self.grab, daemon=True)
-        self.thread.start()
-
-    def grab(self):
-        try:
-            while not self.stopped:
-                image = read_frame(self.stream, self.size)
-                self.latest = (time.monotonic(), image)
-        except Exception as exc:
-            self.error = exc
-        finally:
-            self.latest = None
-            self.stream.release()
-
-    def fresh(self, after):
-        until = time.monotonic()+2.
-        while self.thread.is_alive() and time.monotonic() < until:
-            value = self.latest
-            if value and value[0] > after:
-                return value
-            time.sleep(.01)
-        if self.error:
-            raise Halt('USB camera stopped: %s' % self.error)
-        raise Halt('No fresh camera frame')
-
-    def close(self):
-        self.stopped = True
-        self.thread.join(1.)
+from vision import Video, backend, locate
 
 
 def infer(index, model, cfg, data, output, stop, frames=None):
@@ -68,19 +32,44 @@ def infer(index, model, cfg, data, output, stop, frames=None):
         cam = Camera(data)
         limits = verified_range(data, cfg)
         forward = backend(model)
-        video = Video(index, cfg['image_size'])
+        video = Video(index, cfg['image_size'], pipeline=True)
         if frames is not None:
             from camera_video import Publisher
             frames.cancel_join_thread()
             publisher = Publisher(frames)
         stamp = 0.
         seq = 0
+        monitor_path = os.environ.get('JETSON_MONITOR_FRAME')
+        monitor_stamp = 0.
         while not stop.is_set():
-            stamp, frame = video.fresh(stamp)
-            boxes = detect(forward, frame, cfg['confidence'])
+            stamp, frame, boxes = video.detect_latest(stamp, forward, cfg['confidence'])
             seq += 1
             if publisher is not None:
                 publisher.submit(seq, frame, boxes)
+            if monitor_path and time.monotonic() - monitor_stamp >= .15:
+                # The web monitor must not open /dev/video0 a second time.
+                # Publish one annotated JPEG atomically for the read-only page.
+                try:
+                    import cv2
+                    view = frame.copy()
+                    for label, box, confidence in boxes:
+                        x, y, right, bottom = map(int, box)
+                        colour = (40, 60, 255) if label == 'red' else (255, 245, 120)
+                        cv2.rectangle(view, (x, y), (right, bottom), colour, 2)
+                        cv2.putText(view, '%s %.2f' % (label, confidence),
+                                    (x, max(y-4, 15)), cv2.FONT_HERSHEY_SIMPLEX,
+                                    .55, colour, 1, cv2.LINE_AA)
+                    ok, encoded = cv2.imencode('.jpg', view,
+                                               [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+                    if ok:
+                        temporary = '%s.%s.tmp' % (monitor_path, os.getpid())
+                        with open(temporary, 'wb') as stream:
+                            stream.write(encoded.tobytes())
+                        os.replace(temporary, monitor_path)
+                        monitor_stamp = time.monotonic()
+                except Exception:
+                    # Monitoring is diagnostic and must never stop the control loop.
+                    pass
             found = locate(boxes, cam, cfg, (0., 0., 0.), limits)
             msg = (stamp, [Piece(xy, p.color) for p, xy, _, _ in found],
                    [tuple(map(int, box)) for _, _, _, box in found])
@@ -180,7 +169,10 @@ class Vehicle:
         if isinstance(result, str):
             raise Halt(result)
         self.position, self.idle = tuple(result[0]), result[1]
-        self.rival = result[3] if len(result) > 3 else None
+        # New-car control intentionally treats the opponent vehicle as
+        # unknown. The bridge may still return the raw lidar diagnostic, but
+        # it never enters the planner's contact or yielding logic.
+        self.rival = None if self.cfg.get('ignore_rival_lidar') else (result[3] if len(result) > 3 else None)
         received = self.now()
         # ROS time and the monotonic clock have different origins. Only
         # subtract the TF age, never compare the two absolute timestamps.
@@ -315,6 +307,52 @@ def launch_match(args, cfg, data):
     os.environ['CHESS_MASTER_PORT'] = str(address[1])
     os.environ['ROS_IP'] = '127.0.0.1'
     os.environ.pop('ROS_HOSTNAME', None)
+    monitor = None
+    monitor_script = ROOT.parent/'tools/jetson_monitor.py'
+    if getattr(args, 'monitor', False) is True and monitor_script.is_file():
+        monitor_port = int(os.environ.get('JETSON_MONITOR_PORT', '8765'))
+        # Keep an already occupied port usable by selecting the next local port.
+        # The selected URL is printed for the operator to open through SSH.
+        for candidate in range(monitor_port, monitor_port + 20):
+            try:
+                with socket.socket() as probe:
+                    probe.bind(('127.0.0.1', candidate))
+            except OSError:
+                continue
+            monitor_port = candidate
+            break
+        monitor_env = os.environ.copy()
+        monitor_env['JETSON_MONITOR_PORT'] = str(monitor_port)
+        monitor_env['JETSON_MONITOR_FRAME'] = '/tmp/omni_chess_camera.jpg'
+        monitor_python = 'python3' if os.getenv('ROS_DISTRO') == 'noetic' else 'python'
+        # The monitor imports rospy.  Start it through the ROS setup script so
+        # Python 2 on Melodic receives ROS_PACKAGE_PATH and PYTHONPATH before
+        # importing rospy.  Starting bare `python` prints a URL then exits.
+        ros_distro = os.getenv('ROS_DISTRO', 'melodic')
+        monitor_cmd = ('source /opt/ros/%s/setup.bash && exec %s -u %s' %
+                       (ros_distro, monitor_python, str(monitor_script)))
+        monitor = subprocess.Popen(['bash', '-lc', monitor_cmd],
+                                   stdin=subprocess.DEVNULL, env=monitor_env,
+                                   start_new_session=True)
+        monitor_host = monitor_env.get('JETSON_MONITOR_HOST')
+        if not monitor_host:
+            try:
+                # UDP connect only asks the kernel for the route's source
+                # address. It does not send a packet and avoids hostname
+                # resolution to Jetson's loopback alias 127.0.1.1.
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    probe.connect(('8.8.8.8', 80))
+                    monitor_host = probe.getsockname()[0]
+            except socket.error:
+                monitor_host = '127.0.0.1'
+        print('Monitor http://%s:%d (map + camera + health)' %
+              (monitor_host, monitor_port), flush=True)
+        os.environ['JETSON_MONITOR_FRAME'] = monitor_env['JETSON_MONITOR_FRAME']
+    # Start capture before AMCL. Localization can take a long time when the
+    # first scan is weak, and the monitor must still show the live camera
+    # during that period. The same inference worker owns /dev/video0 for the
+    # whole session, so the monitor only reads its JPEG handoff file.
+    video = Inference(args, cfg, data)
     pose = start_pose(args.team)
     print('Starting AMCL for %s at %r' % (args.team, pose), flush=True)
     launch = subprocess.Popen(['bash', str(ROOT/'jetson.sh'), 'amcl'],
@@ -332,12 +370,24 @@ def launch_match(args, cfg, data):
             except OSError:
                 time.sleep(.2)
         python = 'python3' if os.getenv('ROS_DISTRO') == 'noetic' else 'python'
+        # Localization may need more than one minute when the first scan is
+        # weak. Keep waiting until the user interrupts the session or ROS
+        # itself stops. The surrounding finally block still shuts down the
+        # private master and monitor cleanly on Ctrl+C.
         subprocess.run([python, '-u', '-B', str(ROOT/'ros_bridge.py'), '--seed']+
-                       [str(v) for v in pose], check=True, timeout=60.)
+                       [str(v) for v in pose], check=True)
         if launch.poll() is not None:
             raise Halt('AMCL stopped during initialization')
-        run_vehicle(args, cfg, data)
+        run_vehicle(args, cfg, data, video=video)
     finally:
+        video.close()
+        if monitor is not None and monitor.poll() is None:
+            monitor.terminate()
+            try:
+                monitor.wait(timeout=5.)
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait()
         if launch.poll() is None:
             launch.send_signal(signal.SIGINT)
             try:
@@ -356,7 +406,14 @@ def main():
     parser.add_argument('--trips', type=int, help='limit number of pushes')
     parser.add_argument('--model', type=Path)
     parser.add_argument('--new-car', action='store_true',
-                        help='Three-wheel chassis with two forward centreline pushrods')
+                        help='Simulation only, Y chassis with two L-shaped side plates')
+    rival_mode = parser.add_mutually_exclusive_group()
+    rival_mode.add_argument('--reckless', action='store_true',
+                            help='Simulation only, continue through rival contact and attack its goal')
+    rival_mode.add_argument('--balanced', action='store_true',
+                            help='Simulation only, avoid the rival except on an active push line')
+    rival_mode.add_argument('--defensive', action='store_true',
+                            help='Simulation only, keep rival yielding behavior')
 
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--race', action='store_true', help='Two fitted side rods, faster drive')
@@ -365,6 +422,11 @@ def main():
     mode.add_argument('--execute', action='store_true')
     mode.add_argument('--check', action='store_true')
     parser.add_argument('--no-video',action='store_true',help='Disable the SSH X11 camera window')
+    monitor_mode = parser.add_mutually_exclusive_group()
+    monitor_mode.add_argument('--monitor', action='store_true',
+                              help='Serve the map, camera and health page during a launched run')
+    monitor_mode.add_argument('--no-monitor', action='store_true',
+                              help='Do not start the local web monitor')
     args = parser.parse_args()
     simulation = not args.execute and not args.check
     if args.launch and simulation:
@@ -375,9 +437,13 @@ def main():
         if not simulation:
             parser.error('--new-car is simulation-only until the new chassis is measured')
         from simulate import new_car_settings
-        cfg = new_car_settings(cfg)
-    print('Profile %s, total bar %.1f mm, speed travel/push %.3f/%.3f m/s' %
-          ('race' if race else 'standard', 1000*cfg['bar_width'], cfg['travel_speed'], cfg['push_speed']))
+        policy = ('aggressive' if args.reckless else
+                  'defensive' if args.defensive else
+                  'balanced' if args.balanced else None)
+        cfg = new_car_settings(cfg, policy)
+    print('Profile %s, %s %.1f mm, speed travel/push %.3f/%.3f m/s' %
+          ('race' if race else 'standard', 'wing opening' if args.new_car else 'total bar',
+           1000*cfg['bar_width'], cfg['travel_speed'], cfg['push_speed']))
     if args.weight is not None:
         if not 0 <= args.weight <= 1:
             parser.error('Weight must be in [0,1]')
@@ -417,8 +483,10 @@ def main():
     run_vehicle(args, cfg, data)
 
 
-def run_vehicle(args, cfg, data):
-    video = Inference(args, cfg, data)
+def run_vehicle(args, cfg, data, video=None):
+    owns_video = video is None
+    if video is None:
+        video = Inference(args, cfg, data)
     robot = None
     try:
         video.check(starting=True)
@@ -446,7 +514,8 @@ def run_vehicle(args, cfg, data):
     finally:
         if robot:
             robot.close()
-        video.close()
+        if owns_video:
+            video.close()
 
 
 if __name__ == '__main__':

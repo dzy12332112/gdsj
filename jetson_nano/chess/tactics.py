@@ -12,15 +12,26 @@ class GoalBook:
         self.locked = []
         self.missed = []
         self.trigger = None
+        self.opponent_goal_count = 0
 
     @property
     def remaining(self):
         return max(0, 32-len(self.locked))
 
-    def should_attack(self, elapsed):
+    def should_attack(self, elapsed, remaining_time=None):
         cfg = self.cfg
         if not cfg['attack_enabled']:
             return False
+        if remaining_time is None:
+            remaining_time = cfg['seconds']-elapsed
+        if remaining_time <= cfg.get('clear_last_s', 10):
+            self.trigger = 'last_chance'
+            return True
+        # A side owns at most 16 discs in this match. Treat the configured
+        # threshold as reached at the cap so the majority trigger is usable.
+        if self.opponent_goal_count >= cfg.get('clear_opponent_threshold', 16):
+            self.trigger = 'opponent_majority'
+            return True
         if not self.trigger:
             if self.remaining <= cfg['attack_remaining']:
                 self.trigger = 'remaining'
@@ -30,6 +41,9 @@ class GoalBook:
 
     def update(self, pieces, pose, near, far, inspect=False):
         r = self.cfg['piece_radius']
+        enemy = other(self.team)
+        self.opponent_goal_count = sum(
+            p.color == enemy and in_goal(p.xy, enemy, r) for p in pieces)
         old = list(zip(self.locked, self.missed))
         self.locked, self.missed = [], []
         for p in pieces:
@@ -81,7 +95,7 @@ def sweep_goal(pose, pieces, team, cfg, standoff, reserve, original, task):
     target = team if rescue else other(team)
     r = cfg['piece_radius']
     margin = cfg['body_radius']+cfg['clearance']
-    span = cfg['bar_width']/2-cfg['edge_margin']
+    span = cfg.get('capture_half', cfg['bar_width']/2-cfg['edge_margin'])
     if rescue:
         eligible = [p for p in pieces if p.color == team and not deposited(p.xy, r)
                     and .30 <= abs(p.xy[1]-1.) <= .45 and mirror(p.xy, team)[0] < .4]
@@ -111,7 +125,8 @@ def sweep_goal(pose, pieces, team, cfg, standoff, reserve, original, task):
             yaw = sign*math.pi/2
             offset = min(standoff, max(.38, standoff-.04)) if rescue else standoff
             stage = axis, group[0].xy[1]-sign*offset
-            aim = axis, 1.+sign*(-.12 if rescue else .36)
+            lag = cfg['bar_x']-cfg['wing_root_x'] if cfg.get('pushrod_mode') == 'side_wings' else 0.
+            aim = axis, 1.+sign*((-.12 if rescue else .36)+lag)
             if rescue and not all(in_goal((p.xy[0], aim[1]), team, r) for p in group):
                 continue
             stop = axis, aim[1]-sign*(cfg['bar_x']+r)

@@ -1,7 +1,6 @@
 """Interactive X11 calibration panel and a temporary, read-only web fallback."""
 import multiprocessing
 import os
-import queue
 import secrets
 import socket
 import threading
@@ -13,6 +12,72 @@ import cv2
 import numpy as np
 from calibrate import read_frame
 from calibration_diagram import draw_placement
+from geometry import corners
+
+
+class LatestFrame:
+    """One shared display buffer. A slow consumer always gets the newest image."""
+    def __init__(self, ctx, size, forwarded):
+        self.source = size
+        self.forwarded = forwarded
+        scale = min(1., 640./size[0]) if forwarded else 1.
+        self.size = tuple(max(1, round(n*scale)) for n in size)
+        w, h = self.size
+        self.pixels = ctx.RawArray('B', w*h*3)
+        self.stamp = ctx.RawValue('d', 0.)
+        self.raw = ctx.RawValue('b', False)
+        self.lock = ctx.Lock()
+        self.updated = ctx.Event()
+
+    def image(self):
+        w, h = self.size
+        return np.frombuffer(self.pixels, np.uint8).reshape(h, w, 3)
+
+    def put(self, stamp, raw, frame):
+        with self.lock:
+            self.image()[:] = frame
+            self.stamp.value, self.raw.value = stamp, raw
+            self.updated.set()
+
+    def take(self, original):
+        if not self.updated.wait(.015):
+            return None
+        with self.lock:
+            self.updated.clear()
+            if self.raw.value != original or time.monotonic()-self.stamp.value > .25:
+                return None
+            return self.image().copy()
+
+
+class X11Preview:
+    """Let the X server enlarge the small transfer, keeping SSH traffic bounded."""
+    def __init__(self, view):
+        import cairo
+        import gi
+        gi.require_version('Gdk', '3.0')
+        gi.require_version('GdkX11', '3.0')
+        from gi.repository import Gdk, GdkX11
+        self.cairo = cairo
+        self.display = Gdk.Display.get_default()
+        # Tk and GDK use different X connections. Finish mapping the widget
+        # before looking up its XID on the second connection.
+        view.update_idletasks()
+        self.window = GdkX11.X11Window.foreign_new_for_display(self.display, view.winfo_id())
+        if self.window is None:
+            raise RuntimeError('X11 preview window unavailable')
+
+    def draw(self, frame, size):
+        h, w = frame.shape[:2]
+        pixels = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+        image = self.cairo.ImageSurface.create_for_data(pixels, self.cairo.FORMAT_RGB24, w, h)
+        ctx = self.window.cairo_create()
+        ctx.scale(size[0]/w, size[1]/h)
+        ctx.set_source_surface(image, 0, 0)
+        ctx.get_source().set_filter(self.cairo.FILTER_BILINEAR)
+        ctx.paint()
+        ctx.get_target().flush()
+        # Do not enqueue stale frames when the connection is slow.
+        self.display.sync()
 
 
 class CalibrationPanel:
@@ -48,8 +113,12 @@ class CalibrationPanel:
         self.stage.pack(side='right')
         content = tk.Frame(root, bg='#101b26')
         content.pack(padx=18)
-        self.view = tk.Label(content, borderwidth=0, bg='#07111c', highlightthickness=0)
-        self.view.pack(side='left')
+        self.viewport = tk.Frame(content, bg='#07111c')
+        self.viewport.pack(side='left')
+        self.view = tk.Label(self.viewport, borderwidth=0, bg='#07111c', highlightthickness=0)
+        self.view.place(relwidth=1, relheight=1)
+        self.display_size = None
+        self.x11 = None
         self.sketch = tk.Canvas(content, width=292, height=360, highlightthickness=0, bg='#1c3142')
         self.sketch.pack(side='right', padx=(12, 0))
         self.diagram = None
@@ -136,17 +205,37 @@ class CalibrationPanel:
             self.original.set()
             self.toggle.configure(text='显示辅助线')
 
-    def draw(self, frame):
+    def set_source(self, source):
+        w, h = source
+        fit = min(1., self.view_width/w, self.view_height/h)
+        self.display_size = max(1, round(w*fit)), max(1, round(h*fit))
+        self.viewport.configure(width=self.display_size[0], height=self.display_size[1])
+        self.resolution.configure(text='%d × %d' % (w, h))
+
+    def draw(self, frame, source=None, limit=None):
         import tkinter as tk
         h, w = frame.shape[:2]
-        if not hasattr(self.view, 'image'):
-            self.resolution.configure(text='%d × %d' % (w, h))
-        scale = min(self.view_width/w, self.view_height/h)
-        if scale < 1:
-            frame = cv2.resize(frame, (max(1, round(w*scale)), max(1, round(h*scale))))
-        image = tk.PhotoImage(data=cv2.imencode('.ppm', frame)[1].tobytes(), format='PPM')
-        self.view.configure(image=image)
-        self.view.image = image
+        if self.display_size is None:
+            self.set_source(source or (w, h))
+        if limit and self.x11 is None and self.root.tk.call('tk', 'windowingsystem') == 'x11':
+            try:
+                self.x11 = X11Preview(self.view)
+            except (ImportError, ValueError, RuntimeError, TypeError, AttributeError) as exc:
+                print('X11 缩放不可用，切换到 Tk 预览：%s' % exc, flush=True)
+                self.x11 = False
+        if limit and self.x11:
+            if w > limit:
+                frame = cv2.resize(frame, (limit, max(1, round(h*limit/w))))
+            self.x11.draw(frame, self.display_size)
+            return
+        if (w, h) != self.display_size:
+            frame = cv2.resize(frame, self.display_size)
+        pixels = cv2.imencode('.ppm', frame)[1].tobytes()
+        if hasattr(self.view, 'image'):
+            self.view.image.configure(data=pixels, format='PPM')
+        else:
+            self.view.image = tk.PhotoImage(data=pixels, format='PPM')
+            self.view.configure(image=self.view.image)
 
 
 def display_frames(frames, channel, ready, stop, original):
@@ -154,18 +243,34 @@ def display_frames(frames, channel, ready, stop, original):
         import tkinter as tk
         root = tk.Tk()
         panel = CalibrationPanel(root, channel.send, stop.set, original)
+        panel.set_source(frames.source)
+        width = 512 if frames.forwarded else None
+        fast = 0
         while not stop.is_set():
+            if channel.poll():
+                # Progress updates can arrive faster than the display, but a
+                # prompt with a required answer always waits for this window.
+                root.update()  # Dispatch outstanding keypresses on the old prompt.
+                message = channel.recv()
+                while channel.poll():
+                    message = channel.recv()
+                panel.show(*message)
+            frame = frames.take(original.is_set())
+            if frame is None:
+                root.update()
+                continue
+            started = time.monotonic()
+            panel.draw(frame, frames.source, width)
             root.update()
-            while channel.poll():
-                panel.show(*channel.recv())
-            try:
-                stamp, raw, frame = frames.get(timeout=.03)
-            except queue.Empty:
-                continue
-            if time.monotonic() - stamp > 1 or raw != original.is_set():
-                continue
-            panel.draw(frame)
-            root.update_idletasks()
+            if width:
+                # Adapt only the transfer resolution, never the viewport.
+                elapsed = time.monotonic()-started
+                fast = fast+1 if elapsed < .09 else 0
+                if elapsed > .23:
+                    width = max(384, width-128)
+                elif fast >= 12:
+                    width = min(640, width+128)
+                    fast = 0
             if not ready.is_set():
                 root.focus_force()
                 ready.set()
@@ -185,7 +290,8 @@ def display_frames(frames, channel, ready, stop, original):
 class Window:
     def __init__(self, preview):
         ctx = multiprocessing.get_context('spawn')
-        self.frames = ctx.Queue(1)
+        display = os.environ.get('DISPLAY', '')
+        self.frames = LatestFrame(ctx, preview.size, not display.startswith((':', 'unix:')))
         self.channel, child = ctx.Pipe()
         self.serial = 0
         self.live_pose = None
@@ -199,13 +305,15 @@ class Window:
         self.sender.start()
 
     def send(self, preview):
-        while not self.stop.wait(.08) and self.process.is_alive():
+        while not self.stop.is_set() and self.process.is_alive():
             try:
+                start = time.monotonic()
                 raw = self.original.is_set()
-                frame = preview.frame(original=raw)
-                self.frames.put_nowait((time.monotonic(), raw, frame))
-            except queue.Full:
-                pass
+                image = read_frame(preview, preview.size)
+                stamp = time.monotonic()
+                frame = preview.display(image, raw, self.frames.size)
+                self.frames.put(stamp, raw, frame)
+                self.stop.wait(max(0., .08-(time.monotonic()-start)))
             except (ValueError, cv2.error):
                 if self.ready.is_set():
                     print('预览读帧失败，请检查相机连接。', flush=True)
@@ -262,8 +370,6 @@ class Window:
             self.process.terminate()
             self.process.join(1)
         self.channel.close()
-        self.frames.cancel_join_thread()
-        self.frames.close()
 
 
 PAGE = """<!doctype html><html lang="zh"><meta charset="utf-8">
@@ -364,6 +470,7 @@ class Preview:
         self.guide_points = None
         self._live_points = None
         self._detect_at = 0.
+        self._detector = None
         self.guide_ok = False
         self.guide_label = ''
         self.window = self.url = None
@@ -424,7 +531,7 @@ class Preview:
             self.guide_label = label or ''
 
     @staticmethod
-    def _dashed_line(frame, start, end, color, dash=10, gap=6):
+    def _dashed_line(frame, start, end, color, dash=12, gap=9, thickness=3):
         import math
         x1, y1 = start
         x2, y2 = end
@@ -435,45 +542,51 @@ class Preview:
             a = (round(x1+ux*distance), round(y1+uy*distance))
             b = (round(x1+ux*min(distance+dash, length)),
                  round(y1+uy*min(distance+dash, length)))
-            cv2.line(frame, a, b, color, 2, cv2.LINE_AA)
+            cv2.line(frame, a, b, color, thickness, cv2.LINE_AA)
             distance += dash+gap
 
     def frame(self, *, original=False):
         raw = read_frame(self, self.size)
+        return self.display(raw, original)
+
+    def _detect(self, raw, stamp):
+        try:
+            points = corners(raw, stretch=False)
+        except cv2.error:
+            points = None
+        with self.lock:
+            self._live_points = points.tolist() if points is not None else None
+            self._detect_at = stamp
+
+    def display(self, raw, original, size=None):
+        # Only resize the display copy. The recorder still owns raw.
+        w, h = size or self.size
+        if (w, h) != tuple(self.size):
+            frame = cv2.resize(raw, (w, h))
+        else:
+            frame = raw if original else raw.copy()
         if original:
-            return raw
-        # The recorder owns a reference to raw. Only annotate the display copy.
-        frame = raw.copy()
-        w, h = self.size
+            return frame
         with self.lock:
             guide_shape = self.guide_shape
             guide_points = self.guide_points
-            live_points = self._live_points
             detect_at = self._detect_at
             guide_label = self.guide_label
         now = time.monotonic()
-        if guide_shape is not None and guide_points is None:
+        if guide_shape is not None and guide_points is None and not guide_label:
             if now - detect_at >= .12:
-                # Limit only the fast, advisory corner search. Photos, fitting
-                # and both video feeds retain every pixel of the USB image.
-                sample = raw if w <= 960 else cv2.resize(raw, (960, round(h*960/w)))
-                gray = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)
-                found, points = cv2.findChessboardCorners(gray, (9, 6),
-                                                          cv2.CALIB_CB_FAST_CHECK)
-                detected = None
-                if found:
-                    scale = np.asarray((w/gray.shape[1], h/gray.shape[0]))
-                    detected = (points.reshape(-1, 2)*scale).tolist()
-                with self.lock:
-                    self._detect_at = now
-                    self._live_points = detected
-                    live_points = detected
-            guide_points = live_points
+                if size is None:
+                    self._detect(raw, now)
+                elif self._detector is None or not self._detector.is_alive():
+                    # A missed board must not block video or queue up work.
+                    self._detector = threading.Thread(target=self._detect, args=(raw, now), daemon=True)
+                    self._detector.start()
+            with self.lock:
+                if now-self._detect_at < .3:
+                    guide_points = self._live_points
         color = (175, 225, 50)
-        for x in range(0, w, 20):
-            cv2.line(frame, (x, h//2), (x+8, h//2), color, 1)
-        for y in range(0, h, 20):
-            cv2.line(frame, (w//2, y), (w//2, y+8), color, 1)
+        self._dashed_line(frame, (0, h//2), (w, h//2), color, dash=10, gap=10, thickness=2)
+        self._dashed_line(frame, (w//2, 0), (w//2, h), color, dash=10, gap=10, thickness=2)
         if guide_shape is not None:
             target = [(round(point[0]*w), round(point[1]*h)) for point in guide_shape]
             # Orange dashed outline is the requested pose. Green solid outline
@@ -487,7 +600,8 @@ class Preview:
             cv2.line(frame, (centre[0], centre[1]-12),
                      (centre[0], centre[1]+12), target_color, 1, cv2.LINE_AA)
             if guide_points:
-                points = [(round(p[0]), round(p[1])) for p in guide_points]
+                sx, sy = w/self.size[0], h/self.size[1]
+                points = [(round(p[0]*sx), round(p[1]*sy)) for p in guide_points]
                 outline = np.asarray([points[0], points[8], points[-1], points[-9]], dtype='int32')
                 found_color = (75, 220, 110)
                 cv2.polylines(frame, [outline], True, found_color, 2, cv2.LINE_AA)
@@ -522,7 +636,9 @@ class Preview:
     def close(self):
         if self.window:
             self.window.close()
-            return
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
+        else:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join()
+        if self._detector:
+            self._detector.join()

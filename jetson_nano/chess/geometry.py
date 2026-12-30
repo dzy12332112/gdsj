@@ -95,7 +95,7 @@ def configure(raw, race=False):
         cfg['pushrod_mode'] = preset.get('pushrod_mode', 'continuous')
         cfg['pushrod_spacing'] = preset.get('pushrod_spacing', 0.)
         cfg['pushrod_width'] = preset.get('pushrod_width', 0.)
-        if (cfg['pushrod_mode'] != 'dual_centerline' and cfg['side_rod_length'] <= 0) \
+        if (cfg['pushrod_mode'] == 'dual_centerline' and cfg['side_rod_length'] <= 0) \
                 or cfg['body_radius'] < raw['body_radius']:
             raise ValueError('Check the two side rods and the complete swept radius')
         # One continuous contact face, with two symmetric, collinear extensions.
@@ -135,30 +135,88 @@ def board_points(near_x, left=0.):
                        for j in range(6) for i in range(9)])
 
 
-def corners(frame, stretch=True):
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-    ok, points = cv2.findChessboardCorners(gray, PATTERN)
-    if ok:
-        p = points.reshape(6, 9, 2)
-        # Use a window smaller than the foreshortened square on the far side.
-        space = min(np.linalg.norm(np.diff(p, axis=a), axis=2).min() for a in (0, 1))
-    if not ok or space < 4:
-        # Resolve shallow views without using the expected board pose.
-        if stretch:
-            tall = cv2.resize(gray, None, fx=1, fy=3, interpolation=cv2.INTER_CUBIC)
-            p = corners(tall, False)
-            if p is not None:
-                p[:, 1] = (p[:, 1]+.5)/3-.5
-            return p
+def _floor_region(gray):
+    """Locate a dense group of corners without assuming the board's position."""
+    h, w = gray.shape
+    small = cv2.resize(gray, (640, 360), interpolation=cv2.INTER_AREA)
+    features = cv2.goodFeaturesToTrack(small, 100, .05, 3)
+    if features is None or len(features) < 12:
         return None
+    xy = features.reshape(-1, 2)
+    # A flat, distant checkerboard is much wider than it is high.
+    delta = np.abs(xy[:, None] - xy[None, :])
+    nearby = (delta[:, :, 0] < 60) & (delta[:, :, 1] < 22)
+    cluster = nearby[nearby.sum(axis=1).argmax()]
+    x, y = np.median(xy[cluster], axis=0) * (w/640., h/360.)
+    return (max(0, round(x-w*.18)), max(0, round(y-h*.11)),
+            min(w, round(x+w*.18)), min(h, round(y+h*.11)))
+
+
+def _search_board(gray, region, size, top_margin=0):
+    x, y, right, bottom = region
+    crop = gray[y:bottom, x:right]
+    small = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
+    if top_margin:
+        # Only replace the missing white paper margin on the search image.
+        # Refinement and measurements always use the original photo.
+        small = cv2.copyMakeBorder(small, top_margin, 0, 0, 0, cv2.BORDER_CONSTANT, value=255)
+    ok, points = cv2.findChessboardCorners(small, PATTERN)
+    if not ok:
+        return None
+    if top_margin:
+        points[..., 1] -= top_margin
+        if points[..., 1].min() < 1:
+            return None
+    # Invert resize at pixel centres. Only the initial search uses the proxy.
+    points += .5
+    points *= ((right-x)/size[0], (bottom-y)/size[1])
+    points += (x-.5, y-.5)
+    p = points.reshape(6, 9, 2)
+    space = min(np.linalg.norm(np.diff(p, axis=a), axis=2).min() for a in (0, 1))
+    shallow = space < 5
+    if shallow:
+        # Keep the original vertical interpolation for shallow views where
+        # even a 5x5 refinement window would include adjacent rows.
+        gray = cv2.resize(crop, None, fx=1, fy=3, interpolation=cv2.INTER_CUBIC)
+        points -= (x, y)
+        p[..., 1] = (p[..., 1]+.5)*3-.5
+        space = min(np.linalg.norm(np.diff(p, axis=a), axis=2).min() for a in (0, 1))
+        if space < 4:
+            return None
     win = min(7, max(2, int(space*.4)))
     cv2.cornerSubPix(gray, points, (win, win), (-1, -1),
                      (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 35, .001))
+    if shallow:
+        p[..., 1] = (p[..., 1]+.5)/3-.5
+        points += (x, y)
     if p[0, :, 1].mean() > p[-1, :, 1].mean():
         p = p[::-1]
     if p[:, 0, 0].mean() > p[:, -1, 0].mean():
         p = p[:, ::-1]
     return p.reshape(-1, 2).copy()
+
+
+def corners(frame, stretch=True):
+    """Bound the expensive OpenCV search, then refine all 54 points at native resolution."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    h, w = gray.shape
+    if stretch:
+        # Stretch just the likely floor patch. A failed full-size search on
+        # a 1920x3240 image can stall the Nano for over a minute.
+        region = _floor_region(gray)
+        if region is not None:
+            # At 70–80 cm the frame edge can cut off the top of the
+            # search margin. Avoid over-stretching this shorter crop.
+            top_crop = region[1] == 0
+            points = _search_board(gray, region, (384, 288) if top_crop else (288, 384))
+            if points is None and top_crop:
+                points = _search_board(gray, region, (384, 272), top_margin=16)
+            if points is not None:
+                return points
+    # Full field for handheld views, close boards and missed floor regions.
+    scale = min(1., 384./max(h, w))
+    size = (384, 288) if stretch else (round(w*scale), round(h*scale))
+    return _search_board(gray, (0, 0, w, h), size)
 
 
 def intrinsics(samples, size):

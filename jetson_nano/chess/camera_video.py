@@ -151,12 +151,11 @@ class Display:
 
 
 def main(team, camera, raw=False):
-    from play import Video
     from geometry import ROOT, settings
-    from vision import backend, detect
+    from vision import Video, backend
     cfg = settings()
     forward = None if raw else backend(ROOT/'chess.engine')
-    stream = Video(camera, cfg['image_size'])
+    stream = Video(camera, cfg['image_size'], pipeline=not raw)
     display = None
     publisher = None
     try:
@@ -165,8 +164,11 @@ def main(team, camera, raw=False):
         stamp, seq, count = 0., 0, 0
         start = time.monotonic()
         while display.process.is_alive():
-            stamp, frame = stream.fresh(stamp)
-            boxes = None if raw else detect(forward,frame,cfg['confidence'])
+            if raw:
+                stamp, frame = stream.fresh(stamp)
+                boxes = None
+            else:
+                stamp, frame, boxes = stream.detect_latest(stamp, forward, cfg['confidence'])
             seq += 1
             count += 1
             publisher.submit(seq, frame, boxes)
