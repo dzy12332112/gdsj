@@ -12,7 +12,7 @@ except ImportError:
     raise unittest.SkipTest('requires Python 3 OpenCV and NumPy')
 
 from geometry import ROOT, configure, load, settings
-from simulate import Pitch
+from simulate import Pitch, historical_wide_settings
 from strategy import Piece, choose, mirror, other, wall
 from tactics import special_plan
 from contact import predict
@@ -24,11 +24,17 @@ class RaceTests(unittest.TestCase):
 
     def test_dimensions_speed_and_confirmation(self):
         base = settings()
-        self.assertAlmostEqual(self.cfg['bar_width'], base['bar_width']+2*.080)
+        self.assertEqual(self.cfg['pushrod_mode'], 'continuous')
+        self.assertEqual(self.cfg['side_rod_length'], 0.)
+        self.assertAlmostEqual(self.cfg['bar_width'], .11258)
+        self.assertAlmostEqual(base['body_radius'], .212)
+        self.assertAlmostEqual(self.cfg['body_radius'], .212)
         self.assertGreaterEqual(self.cfg['body_radius'], math.hypot(.15, self.cfg['bar_width']/2))
         for key in ('travel_speed', 'push_speed', 'capture_speed', 'yaw_speed'):
             self.assertGreater(self.cfg[key], base[key])
         raw = load(ROOT/'settings.json')
+        raw['measured'], raw['race']['measured'] = False, True
+        self.assertFalse(configure(raw, True)['measured'])
         raw['measured'], raw['race']['measured'] = True, False
         self.assertTrue(configure(raw)['measured'])
         self.assertFalse(configure(raw, True)['measured'])
@@ -40,6 +46,8 @@ class RaceTests(unittest.TestCase):
                 configure(dict(raw, race=dict(raw['race'], **{key: val})), True)
 
     def test_two_extensions_actually_push_four_discs(self):
+        self.cfg = historical_wide_settings()
+        self.assertAlmostEqual(self.cfg['bar_width'], settings()['bar_width']+2*.080)
         for team in ('red', 'white'):
             pieces = [Piece(mirror((1.58, 1.+k*.072), team), team)
                       for k in (-1.5, -.5, .5, 1.5)]
@@ -64,6 +72,7 @@ class RaceTests(unittest.TestCase):
             self.assertLess(len(narrow.group), 4)
 
     def test_group_clear_and_recovery_with_mixed_row_in_opposing_goal(self):
+        self.cfg = historical_wide_settings()
         for team in ('red', 'white'):
             for task in ('clear', 'recover'):
                 target = other(team) if task == 'clear' else team

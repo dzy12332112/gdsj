@@ -11,17 +11,16 @@ try:
 except ImportError:
     raise unittest.SkipTest('requires Python 3 OpenCV and NumPy')
 
-from geometry import simulation_settings
 from match import Match, refresh
 from servo import Guidance, Halt, View, row_matches
-from simulate import Pitch, mixed_scene
+from simulate import Pitch, historical_wide_settings, mixed_scene
 from strategy import Piece, choose, local, other
 from tactics import authorized_clear, special_plan
 
 
 class TacticsTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = simulation_settings()
+        self.cfg = historical_wide_settings()
         self.pieces = [Piece((1.52, y), 'red') for y in (.92, 1., 1.08)]
         self.plan = choose((2., 1., math.pi), self.pieces, 'red', self.cfg)
         self.pose = self.plan.stage+(self.plan.yaw,)

@@ -287,6 +287,15 @@ def simulate(team, cfg, seed, trips, error=1., servo=True):
     return pitch, result
 
 
+def historical_wide_settings():
+    """Original 80 mm extensions and yielding policy for historical replays only."""
+    cfg = simulation_settings()
+    cfg.update(side_rod_length=.080, bar_width=cfg['center_width'] + 2*.080,
+               body_radius=.205, rival_policy='defensive', ignore_rival_lidar=False,
+               aggressive_attack=False, collision_mode='yield')
+    return cfg
+
+
 def mixed_scene(team, seed=0, factory=Pitch):
     """Isolated repeat of the three detections at the previous 53.24 s goal visit."""
     class AtGoal(Match):
@@ -296,7 +305,7 @@ def mixed_scene(team, seed=0, factory=Pitch):
         def inspect(self, pieces):
             return True
 
-    cfg = dict(simulation_settings(), attack_after_s=0)
+    cfg = dict(historical_wide_settings(), attack_after_s=0)
     car = factory(team, cfg, seed, 1., True)
     # Only the renderer and the evaluator receive the initial arrangement.
     car.initial = [Piece(mirror(xy, team), color) for xy, color in

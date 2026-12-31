@@ -95,8 +95,8 @@ def configure(raw, race=False):
         cfg['pushrod_mode'] = preset.get('pushrod_mode', 'continuous')
         cfg['pushrod_spacing'] = preset.get('pushrod_spacing', 0.)
         cfg['pushrod_width'] = preset.get('pushrod_width', 0.)
-        if (cfg['pushrod_mode'] == 'dual_centerline' and cfg['side_rod_length'] <= 0) \
-                or cfg['body_radius'] < raw['body_radius']:
+        if (cfg['side_rod_length'] < 0 or cfg['body_radius'] < raw['body_radius']
+                or (cfg['pushrod_mode'] == 'dual_centerline' and cfg['side_rod_length'] == 0)):
             raise ValueError('Check the two side rods and the complete swept radius')
         # One continuous contact face, with two symmetric, collinear extensions.
         if cfg['pushrod_mode'] != 'dual_centerline':

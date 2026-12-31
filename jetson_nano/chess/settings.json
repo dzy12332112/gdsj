@@ -4,7 +4,7 @@
   "wheel_x": 0.130,
   "bar_x": 0.150,
   "bar_width": 0.11258,
-  "body_radius": 0.170,
+  "body_radius": 0.212,
   "clearance": 0.045,
   "piece_radius": 0.0335,
   "piece_height": 0.017,
@@ -71,5 +71,5 @@
     "patrol_interval_s": 8,
     "measured": false
   },
-  "measured": false
+  "measured": true
 }

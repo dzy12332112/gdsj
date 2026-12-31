@@ -1,12 +1,15 @@
-"""Deploy the signed-off local archive over one host-key-checked SSH session."""
+"""Check or update a Jetson workspace over one host-key-checked SSH session."""
 import argparse
 import hashlib
+import io
+import json
 from pathlib import Path
 import shlex
+import stat
 import sys
 import time
+import uuid
 import zipfile
-import io
 
 import paramiko
 
@@ -17,6 +20,165 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1] / 'chess'
 LOG = ROOT / 'tmp' / 'jetson-deploy.log'
+
+BASE = '/home/jetson/omni_chess'
+SETTINGS = 'chess/settings.json'
+sys.path.insert(0, str(ROOT))
+import package_jetson as package
+
+# These settings may be updated independently of the confirmed chassis.
+STRATEGY = {
+    'own_weight', 'confidence', 'seconds', 'rival_policy', 'collision_mode',
+    'ignore_rival_lidar', 'aggressive_attack', 'attack_enabled', 'attack_after_s',
+    'attack_remaining', 'attack_cooldown_s', 'clear_last_s', 'clear_opponent_threshold',
+    'clear_friendly_cost', 'yield_s', 'patrol_interval_s', 'patrol_enabled',
+    'new_car', 'centerline', 'simulation_image_size',
+}
+
+
+def runtime_names():
+    # Use the same allowlist as packaging. Leave the ONNX and metadata paired.
+    return sorted(n for n in package.manifest()
+                  if not n.startswith('chess/output/')
+                  and n not in ('chess/chess.onnx', 'chess/model.json'))
+
+
+def workspace_files(release=False):
+    if release:
+        package.package()
+        with zipfile.ZipFile(package.ARTIFACT) as z:
+            files = {n: z.read(n) for n in package.manifest()}
+    else:
+        files = {n: package.content(n) for n in runtime_names()}
+    # A new installation gets the sanitized ZIP. An existing board must
+    # independently agree with the local vehicle before any upload.
+    files[SETTINGS] = (ROOT/'settings.json').read_bytes().replace(b'\r\n', b'\n')
+    return files
+
+
+def check_vehicle(current, wanted):
+    if current is None:
+        raise ValueError('Missing board settings.json. Check the workspace and vehicle.')
+    board, local = (json.loads(data.decode('utf8')) for data in (current, wanted))
+    differences = []
+    for prefix, a, b in [('', board, local), ('race.', board['race'], local['race'])]:
+        if type(a.get('measured')) is not bool or type(b.get('measured')) is not bool:
+            raise ValueError('Invalid ' + prefix + 'measured in settings.json')
+        for key in sorted((set(a) | set(b)) - STRATEGY - {'race'}):
+            if key not in a or key not in b or a[key] != b[key]:
+                differences.append('%s%s (board=%r, local=%r)' % (prefix, key, a.get(key), b.get(key)))
+    if differences:
+        raise ValueError('Vehicle mismatch in settings.json. No files written. ' + ', '.join(differences))
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def read_remote(sftp, path):
+    try:
+        info = sftp.lstat(path)
+    except FileNotFoundError:
+        return None, 0
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Expected regular file: ' + path)
+    with sftp.open(path, 'rb') as f:
+        if info.st_size > 262144:
+            f.prefetch(info.st_size)
+        return f.read(), info.st_mode
+
+
+def sync_files(sftp, files, verify=False):
+    """Check all conflicts before staging, then replace each file and the manifest last."""
+    path = BASE + '/SHA256SUMS'
+    manifest, _ = read_remote(sftp, path)
+    if not manifest:
+        raise ValueError('Missing or empty board SHA256SUMS. Check the installed workspace.')
+    old = {}
+    for row in manifest.decode('utf8').splitlines():
+        sha, name = row.split('  ', 1)
+        # A previous runtime scan accidentally enrolled room maps in the release.
+        if not name.startswith('src/omni_navigation/maps/'):
+            old[name] = sha
+    updated = dict(old)
+    changes, chmod, conflicts = {}, [], []
+    for name, data in files.items():
+        dest = BASE + '/' + name
+        current, mode = read_remote(sftp, dest)
+        if name == SETTINGS:
+            check_vehicle(current, data)
+        before, after = digest(current), digest(data)
+        if before != after:
+            if current is not None and old.get(name) != before:
+                conflicts.append(name)
+            changes[name] = before
+        elif package.executable(name) and not mode & stat.S_IXUSR:
+            chmod.append(name)
+        updated[name] = after
+    if conflicts:
+        raise ValueError('Board edits detected. No files written. ' + ', '.join(conflicts))
+    new_manifest = ''.join('%s  %s\n' % (updated[n], n) for n in sorted(updated)).encode('utf8')
+    if new_manifest != manifest:
+        changes['SHA256SUMS'] = digest(manifest)
+    if verify and (changes or chmod):
+        raise ValueError('Out of sync: ' + ', '.join(list(changes) + chmod))
+
+    suffix = '.upload-' + uuid.uuid4().hex
+    staged = {}
+    try:
+        for name in changes:
+            dest = BASE + '/' + name
+            parent = dest.rsplit('/', 1)[0]
+            if sftp.normalize(parent) != parent:
+                raise ValueError('Unexpected workspace path: ' + parent)
+            try:
+                sftp.stat(parent)
+            except FileNotFoundError:
+                sftp.mkdir(parent)
+            tmp = staged[name] = dest + suffix
+            data = new_manifest if name == 'SHA256SUMS' else files[name]
+            sftp.putfo(io.BytesIO(data), tmp)
+            sftp.chmod(tmp, 0o755 if package.executable(name) else 0o644)
+            if read_remote(sftp, tmp)[0] != data:
+                raise IOError('Upload verification failed: ' + name)
+        for name, before in changes.items():
+            if digest(read_remote(sftp, BASE + '/' + name)[0]) != before:
+                raise ValueError('Board changed during upload: ' + name)
+        for name in chmod:
+            sftp.chmod(BASE + '/' + name, 0o755)
+        for name in changes:
+            sftp.posix_rename(staged[name], BASE + '/' + name)
+            del staged[name]
+    finally:
+        for tmp in staged.values():
+            try:
+                sftp.remove(tmp)
+            except FileNotFoundError:
+                pass
+    return list(changes), chmod
+
+
+def sync_workspace(client, release=False, verify=False):
+    prefix = 'cd ' + BASE + '\n'
+    remote(client, prefix + 'test "$(hostname)" = yahboom && test "$(pwd -P)" = ' + BASE)
+    files = workspace_files(release)
+    with client.open_sftp() as s:
+        s.get_channel().settimeout(120)
+        changed, permissions = sync_files(s, files, verify)
+        if release:
+            archive = BASE + '/chess_jetson.zip'
+            s.put(str(package.ARTIFACT), archive + '.upload')
+            s.posix_rename(archive + '.upload', archive)
+    for name in changed:
+        report('Updated ' + name)
+    for name in permissions:
+        report('Restored executable mode: ' + name)
+    if release:
+        sha = digest(package.ARTIFACT.read_bytes())
+        remote(client, prefix + "echo '" + sha + "  chess_jetson.zip' | sha256sum -c -")
+    remote(client, prefix + 'sha256sum -c SHA256SUMS --quiet')
+    report('Verified %d files, %d replacements, %d mode fixes' %
+           (len(files), len(changed), len(permissions)))
 
 
 def report(s):
@@ -43,6 +205,7 @@ def remote(client, script, required=True):
 
 
 def deploy(client):
+    package.package()
     report('Checking Nano, ROS, GPU and available space')
     remote(client, r'''hostname; id; uname -m
 test "$(uname -m)" = aarch64
@@ -119,7 +282,7 @@ fi''', False)
 
 def resume(client):
     """Keep this one interactive session only for testing and syncing a validated build."""
-    base = '/home/jetson/omni_chess'
+    base = BASE
     prefix = "cd "+base+"\n"
     remote(client, prefix+r'''test "$(hostname)" = yahboom
 test "$(uname -m)" = aarch64
@@ -138,49 +301,6 @@ env -u PYTHONPATH python3 -sB -c 'import cv2, numpy, tensorrt; print("System", c
 ls -lh chess/chess.onnx; ls -l chess/*.engine || :''')
     if remote(client, prefix+"env -u PYTHONPATH python3 -B -c 'import numpy, cv2, tensorrt'", False):
         prefix += 'export PYTHONNOUSERSITE=1\n'
-    def sync(release):
-        archive = ROOT / 'chess_jetson.zip'
-        files = {}
-        with zipfile.ZipFile(archive) as z:
-            names = z.namelist() if release else ['chess/jetson.sh', 'chess/build_engine.py',
-                'chess/play.py','chess/camera_video.py', 'chess/benchmark.py', 'chess/vision.py', 'chess/doctor.py', 'chess/geometry.py', 'chess/calibrate.py', 'chess/calibrate.sh', 'chess/camera_calibration.py', 'chess/calibration_diagram.py', 'chess/calibration_preview.py']
-            for name in names:
-                if '..' in Path(name).parts or name.startswith('/') or '\\' in name:
-                    raise ValueError('Unexpected archive name')
-                if not release:
-                    files[name]=(ROOT.parent/name).read_bytes().replace(b'\r\n',b'\n')
-                elif name.startswith(('chess/','tests/')) or name == 'SHA256SUMS':
-                    if name in ('chess/camera.json','chess/intrinsics.json','chess/engine.json','chess/chess.engine'):
-                        raise ValueError('Calibration/engine files excluded')
-                    files[name]=z.read(name)
-        with client.open_sftp() as s:
-            s.get_channel().settimeout(120)
-            with s.open(base+'/SHA256SUMS','rb') as f:
-                old = {b:a for a,b in (row.split('  ',1) for row in f.read().decode().splitlines())}
-            for name,data in files.items():
-                if name == 'SHA256SUMS':
-                    continue
-                sha=hashlib.sha256(data).hexdigest()
-                if old.get(name)==sha and name not in ('chess/jetson.sh','chess/build_engine.py',
-                         'chess/play.py','chess/camera_video.py','chess/benchmark.py','chess/vision.py','chess/doctor.py','chess/geometry.py','chess/calibrate.py', 'chess/calibrate.sh', 'chess/camera_calibration.py', 'chess/calibration_diagram.py', 'chess/calibration_preview.py'):
-                    continue
-                dest=base+'/'+name
-                if name=='chess/settings.json':
-                    with s.open(dest,'rb') as f:
-                        if hashlib.sha256(f.read()).hexdigest()!=old[name]:
-                            raise ValueError('Preserve edited settings on board')
-                s.putfo(io.BytesIO(data),dest+'.upload')
-                s.chmod(dest+'.upload',0o755 if name.endswith('.sh') else 0o644)
-                s.posix_rename(dest+'.upload',dest)
-                report('Updated '+name)
-            if release:
-                s.putfo(io.BytesIO(files['SHA256SUMS']),base+'/SHA256SUMS.upload')
-                s.posix_rename(base+'/SHA256SUMS.upload',base+'/SHA256SUMS')
-                s.put(str(archive),base+'/chess_jetson.zip.upload')
-                s.posix_rename(base+'/chess_jetson.zip.upload',base+'/chess_jetson.zip')
-        if release:
-            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
-            remote(client,prefix+"echo '"+sha+"  chess_jetson.zip' | sha256sum -c -\nsha256sum -c SHA256SUMS --quiet")
     def command(label, body):
         report('Starting '+label)
         result=remote(client,prefix+body,False)
@@ -197,7 +317,7 @@ ls -lh chess/chess.onnx; ls -l chess/*.engine || :''')
     }
     signal = ROOT / 'tmp' / 'deploy-step.txt'
     seen=signal.stat().st_mtime_ns if signal.exists() else 0
-    sync(False)
+    sync_workspace(client)
     command('build', menu['build'])
     report('Ready for validation. Keep this window open. Ctrl+C disconnects.')
     until=time.monotonic()+3600
@@ -213,10 +333,10 @@ ls -lh chess/chess.onnx; ls -l chess/*.engine || :''')
             report('Closing deployment session')
             return
         if step=='release':
-            sync(True)
+            sync_workspace(client, release=True)
             report('Result release exit=0')
         elif step=='runtime':
-            sync(False)
+            sync_workspace(client)
             report('Result runtime exit=0')
         elif step in menu:
             command(step, menu[step])
@@ -227,14 +347,19 @@ def main():
     global LOG
     parser = argparse.ArgumentParser()
     parser.add_argument('host')
-    parser.add_argument('--resume', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--resume', action='store_true')
+    mode.add_argument('--sync', action='store_true', help='Update the current workspace once, without launching ROS')
+    mode.add_argument('--verify', action='store_true', help='Compare runtime files and permissions without writing to the board')
     args = parser.parse_args()
     LOG.parent.mkdir(exist_ok=True)
-    LOG.write_text('', encoding='utf8')
+    report(time.strftime('%Y-%m-%d %H:%M:%S ') + ' '.join(sys.argv[1:]))
     with paramiko.SSHClient() as client:
         connect_jetson(client, args.host, password_attempts=2)
         client.get_transport().set_keepalive(15)
-        if args.resume:
+        if args.sync or args.verify:
+            sync_workspace(client, verify=args.verify)
+        elif args.resume:
             resume(client)
         else:
             deploy(client)
