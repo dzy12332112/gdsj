@@ -8,7 +8,6 @@ GlobalPlanner:
   allow_unknown: false       # 禁止全局路径穿过未知区域
 controller_frequency: 12.5   # 局部速度指令频率（Hz），同时影响每周期可达的速度范围
 planner_frequency: 1.0       # 全局路径重规划频率（Hz）
-recovery_behavior_enabled: false  # 全局只读取保存的地图，无需清除动态障碍
 clearing_rotation_allowed: false
 
 DWAPlannerROS:
@@ -27,8 +26,8 @@ DWAPlannerROS:
   vth_samples: 13            # 每周期角速度采样数
   forward_point_distance: 0.0  # 轨迹评分点相对车体中心的前移距离（米）
   twirling_scale: 1.0        # 旋转惩罚权重，越大越倾向减少旋转
-  trans_stopped_vel: 0.03    # 里程计平移分量的停车判定阈值（m/s）
-  theta_stopped_vel: 0.06    # 里程计角速度的停车判定阈值（rad/s）
+  trans_stopped_vel: 0.03    # 里程计平移分量的静止判定阈值（m/s）
+  theta_stopped_vel: 0.06    # 里程计角速度的静止判定阈值（rad/s）
   sim_time: 0.45             # 每条候选轨迹向前模拟的时长（秒），以 0.40 m/s 行驶约 0.18 米
   oscillation_reset_dist: 0.02  # 移动多远后可解除来回摆动限制（米）
   goal_distance_bias: 36.0   # 目标距离权重，越大越倾向靠近局部目标

@@ -5,10 +5,11 @@ import statistics
 import cv2
 import numpy as np
 from geometry import ROOT, settings
-from vision import Video, backend, detect_prepared
+from vision import Video, backend, detect_prepared, set_cpu_affinity
 
 
 def main():
+    set_cpu_affinity()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--frames', type=int, default=150)

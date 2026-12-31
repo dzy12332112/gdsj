@@ -87,10 +87,15 @@ class StrategyTests(unittest.TestCase):
         self.assertFalse(pitch.sweeps)
         pitch = Pitch('red', self.cfg, 0)
         pitch.step = lambda cmd: pitch.advance((0., 0., 0.))
-        with self.assertRaisesRegex(Halt, 'No progress'):
+        # Closed-loop retries are bounded by the leg deadline even if odometry freezes.
+        with self.assertRaisesRegex(Halt, 'Time limit during depart'):
             Match(pitch, 'red', self.cfg).run(1)
-        with self.assertRaisesRegex(Halt, 'Lost heading'):
-            velocity((0, 0, .5), (1., 0.), 0., .15, .6, True)
+        self.assertLess(pitch.now(), 8.)
+        for yaw in (-.5, .5):
+            vx, vy, omega = velocity((0, 0, yaw), (1., 0.), 0., .15, .6, True)
+            self.assertLess(yaw*omega, 0.)
+            self.assertLessEqual(abs(omega), .6)
+            self.assertLessEqual(math.hypot(vx, vy), .15 + 1e-9)
 
     def test_detections_letterbox_nms_and_stability(self):
         def model(blob):
@@ -159,8 +164,9 @@ class StrategyTests(unittest.TestCase):
 
     def test_walls_allow_opening_and_stop_for_intruder(self):
         # Synthetic N10 in a 3 x 2 m enclosure, laser 9 cm ahead of base_link.
-        for team in ('red', 'white'):
-            pitch = Pitch(team, self.cfg, 0)
+        for team, race in (('red', False), ('white', False), ('red', True), ('white', True)):
+            cfg = settings(race)
+            pitch = Pitch(team, cfg, 0)
             original = pitch.step
 
             def scan_step(cmd):
@@ -172,15 +178,15 @@ class StrategyTests(unittest.TestCase):
                                   np.where(v > 0, 2.-y, y)/np.maximum(1.e-8, abs(v)))
                 scan = SimpleNamespace(angle_min=0, angle_increment=math.pi/180,
                                        range_min=.12, range_max=10., ranges=rays)
-                self.assertFalse(obstacle(scan, (.09, 0., 0.), pose, cmd, .17))
+                self.assertFalse(obstacle(scan, (.09, 0., 0.), pose, cmd, cfg['body_radius']))
                 if pitch.phase == 'push':
                     scan.ranges[0] = .17
                     # A dropped lead detection already requests a zero Twist.
-                    self.assertEqual(obstacle(scan, (.09, 0., 0.), pose, cmd, .17), any(cmd))
+                    self.assertEqual(obstacle(scan, (.09, 0., 0.), pose, cmd, cfg['body_radius']), any(cmd))
                 original(cmd)
 
             pitch.step = scan_step
-            Match(pitch, team, self.cfg).run(1)
+            Match(pitch, team, cfg).run(1)
             self.assertEqual(len(pitch.sweeps), 1)
 
 

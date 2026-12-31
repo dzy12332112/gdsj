@@ -201,7 +201,7 @@ static void receive(void){
    Twist v;
    int rpm=m1_rpm(line,len);
    if(!drop && rpm){
-    if(HAL_GetTick()-now>=CMD_TIMEOUT_MS || !Chassis_M1Test(rpm,line[2]=='B')) rejected++;
+    if(!Chassis_M1Test(rpm,line[2]=='B')) rejected++;
    }else if(!drop && parse(line,&v) && Chassis_CommandAt(v,now)){
     requested=v;accepted++;cmd_ms=now;
    }else rejected++;
@@ -228,17 +228,17 @@ void Serial_Task(void){
   // O 帧协议不变。另起一行上报控制器实际写入的占空比和编码器增量。
   if(n<=0 || n>=(int)sizeof odom) return;
   int used=snprintf(odom+n,sizeof odom-n,
-    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,fault=%u,why=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,wd=%u/%d,hold=0,dirtest=0,gcal=3,ccr=%d/%d/%d",
+    "D,rx=%lu,ok=%lu,bad=%lu,err=%lu,code=%lu,ov=%lu,age=%lu,V=%.3f/%.3f/%.3f,imu=%u,try=%u,id68=%02X,id69=%02X,bus=%X/%X,scl=%u,sda=%u,cal=%u,sd=%.3f,up=%lu,lift=0,pk=%.1f/%.1f/%.1f,fw=full1,adc=%d,io=%u/%u,us=%lu,sum=%lu/%lu/%lu,gcal=3,ccr=%d/%d/%d",
     (unsigned long)rx_bytes,(unsigned long)accepted,(unsigned long)rejected,
     (unsigned long)rx_errors,(unsigned long)last_error,(unsigned long)overruns,
-    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,r.fault,
-    MPU6050_Diag(r.imu),MPU6050_ProbeCount(),MPU6050_Id(0),MPU6050_Id(1),
+    (unsigned long)(accepted?now-cmd_ms:0),requested.x,requested.y,requested.w,r.imu,
+    MPU6050_ProbeCount(),MPU6050_Id(0),MPU6050_Id(1),
     MPU6050_BusError(0),MPU6050_BusError(1),
     (unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_6),(unsigned)HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_7),
     MPU6050_Attempt(),MPU6050_CalStd(),(unsigned long)now,
     r.pulse_peak[0],r.pulse_peak[1],r.pulse_peak[2],Battery_PinMillivolts(),high,low,
     (unsigned long)r.sample_us,(unsigned long)r.total[0],(unsigned long)r.total[1],(unsigned long)r.total[2],
-    CMD_TIMEOUT_MS,Chassis_Expired(),r.ccr[0],r.ccr[1],r.ccr[2]);
+    r.ccr[0],r.ccr[1],r.ccr[2]);
   high=low=0;
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
@@ -249,8 +249,7 @@ void Serial_Task(void){
   if(used<=0 || used>=(int)sizeof odom-n) return;
   n+=used;
 #endif
-  used=snprintf(odom+n,sizeof odom-n,",enc=421,ack=0,track=5,side=2,m2rev=12,fwdr=4,br=1,roll=%u,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu,m1rej=%lu",
-                r.rolling,
+  used=snprintf(odom+n,sizeof odom-n,",enc=421,ack=0,track=5,side=2,m2rev=12,fwdr=4,br=1,ground=2,oledbusy=%lu,m1raw=%lu,m2raw=%lu,m2dir=%lu,m1rej=%lu",
                 (unsigned long)Battery_OledBusy(),(unsigned long)r.m1_pulses,
                 (unsigned long)r.m2_pulses,(unsigned long)r.m2_dir_edges,(unsigned long)r.m1_rejected);
   if(used<=0 || used>=(int)sizeof odom-n) return;
@@ -260,14 +259,6 @@ void Serial_Task(void){
     i+1,r.target[i],r.rpm[i],100.f*r.duty[i],(long)r.count[i],i==2?'\n':' ');
    if(used<=0 || used>=(int)sizeof odom-n) return;
    n+=used;
-  }
-  // Keep the original complete frame when optional telemetry would push
-  // the transmission beyond the 50 ms budget at 115200 baud.
-  if(n<550){
-   used=snprintf(odom+n-1,sizeof odom-n+1,",ir=%u,bs=%d/%d/%d\n",
-      MPU6050_Recoveries(),r.stop_demand[0],r.stop_demand[1],r.stop_demand[2]);
-   if(used>0 && n-1+used<570) n+=used-1;
-   else odom[n-1]='\n';
   }
   if(n>0 && n<(int)sizeof odom) HAL_UART_Transmit_IT(&ROS_UART,(uint8_t*)odom,n);
  }

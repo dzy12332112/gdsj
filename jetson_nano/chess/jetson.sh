@@ -56,12 +56,18 @@ case "$mode" in
         ros_test
         env -u PYTHONPATH "$py" -B chess/build_engine.py --current || env -u PYTHONPATH "$py" -B chess/build_engine.py
         ;;
-    benchmark) exec env -u PYTHONPATH "$py" -B chess/benchmark.py "$@" ;;
+    benchmark)
+        export OMNI_INFER_CPUS=${OMNI_INFER_CPUS:-3}
+        exec env -u PYTHONPATH "$py" -B chess/benchmark.py "$@"
+        ;;
     build) exec env -u PYTHONPATH "$py" -B chess/build_engine.py "$@" ;;
     snapshot)
         exec env -u PYTHONPATH "$py" -B chess/benchmark.py --snapshot "$@"
         ;;
     calibrate|vision|simulate|compare|replay)
+        if [[ $mode == vision ]]; then
+            export OMNI_INFER_CPUS=${OMNI_INFER_CPUS:-3}
+        fi
         exec env -u PYTHONPATH "$py" -B "chess/$mode.py" "$@"
         ;;
     doctor)
@@ -88,6 +94,7 @@ case "$mode" in
         exec timeout 8 rostopic echo -n 1 /navigation/status/data
         ;;
     red|white)
+        export OMNI_INFER_CPUS=${OMNI_INFER_CPUS:-3}
         if [[ $# -eq 0 && -t 0 ]]; then
             echo "AUTO START: $mode, race. Keep clear. Ctrl+C to stop."
             set -- --execute --race --launch

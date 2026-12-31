@@ -90,7 +90,7 @@ def simulate():
         t.transform.rotation = p.orientation
         tf.sendTransform(t)
         odom.publish(o)
-        diag.publish('D,up=%d,track=5,imu=2,wd=200/0,hold=0,fault=0,ccr=0/0/0,'
+        diag.publish('D,up=%d,track=5,imu=2,ccr=0/0/0,'
                      'V=%f/%f/%f,M1=0/0/0/0,M2=0/0/0/0,M3=0/0/0/0' %
                      (int((now-mcu_start)*1000), u, v, w))
         if now-last_scan >= .115 and phase != 'lost_scan':
@@ -136,7 +136,7 @@ def simulate():
                 init.pose.covariance[i] = .04
             seed.publish(init)
             phase = 'initializing'
-        elif phase in ('initializing', 'recover', 'cancelled', 'arrived', 'long_done') and ready and now-since > 1.:
+        elif phase in ('initializing', 'second', 'cancelled', 'arrived', 'long_done') and ready and now-since > 1.:
             if phase != 'initializing':
                 assert not any(any(cmd) for cmd in commands[mark:]), 'old goal resumed'
             g.header.stamp = rospy.Time.now()
@@ -144,13 +144,13 @@ def simulate():
             g.pose.position.x, g.pose.position.y, heading = goals.get(phase, (1.1, 0., 0.))
             g.pose.orientation.z, g.pose.orientation.w = math.sin(heading/2), math.cos(heading/2)
             goal.publish(g)
-            phase = dict(initializing='moving', recover='second', cancelled='finish',
+            phase = dict(initializing='moving', second='second', cancelled='finish',
                          arrived='long_run', long_done='restart')[phase]
         elif phase == 'moving' and u > .03:
             phase = 'lost_scan'
         elif phase == 'lost_scan' and now-since > 1.05:
             assert not any(commands[-1]) and 'scan' in state, state
-            phase, mark = 'recover', len(commands)
+            phase, mark = 'second', len(commands)
         elif phase == 'second' and u > .03:
             rospy.ServiceProxy('/navigation/cancel', Trigger)()
             phase = 'cancelling'

@@ -57,9 +57,10 @@ class DeploymentTests(unittest.TestCase):
                 car = vehicle.return_value
                 car.pose.return_value = pose
                 car.idle = True
+                game.return_value.remaining.return_value = 120.
                 run_vehicle(args, settings(True), {})
                 car.check_timing.assert_called_once_with()
-                game.return_value.run.assert_called_once_with(None)
+                game.return_value.run.assert_called_once_with(None, initial=True)
                 car.close.assert_called_once_with()
                 game.reset_mock()
                 car.pose.return_value = pose[:2]+(pose[2]+math.pi,)

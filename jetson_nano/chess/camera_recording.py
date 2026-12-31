@@ -28,6 +28,31 @@ class RecordingCamera:
 
     def read(self):
         ok, frame = self.camera.read()
+        return self._record(ok, frame)
+
+    def read_latest(self):
+        """Advance the V4L2 queue before decoding one current frame.
+
+        OpenCV's MJPEG decoder is slower than the 1080p camera period on Nano.
+        A buffered grab overlaps with that decoder and prevents the one-buffer
+        path from repeatedly waiting for an already old frame. The fallback keeps
+        mocked and non-V4L2 streams compatible with the normal read method.
+        """
+        if (type(self.camera).__name__ == 'VideoCapture'
+                and type(self.camera).__module__ == 'cv2'
+                and callable(getattr(self.camera, 'grab', None))
+                and callable(getattr(self.camera, 'retrieve', None))):
+            ok = False
+            ok = self.camera.grab()
+            if ok:
+                ok, frame = self.camera.retrieve()
+            else:
+                frame = None
+        else:
+            ok, frame = self.camera.read()
+        return self._record(ok, frame)
+
+    def _record(self, ok, frame):
         now = time.monotonic()
         if ok and not self.closed and now >= self.deadline:
             self.deadline += 1./FPS

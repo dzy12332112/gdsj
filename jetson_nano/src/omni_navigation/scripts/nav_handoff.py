@@ -49,13 +49,13 @@ def inspect_session(master, explicit=False):
     if not launch or launch[0] != 'mapping':
         raise SystemExit('当前建图不属于本项目，未接管。')
     if not explicit and (os.getsid(pid) != pid or os.readlink('/proc/%d/fd/0' % pid) != '/dev/null'):
-        raise SystemExit('建图仍在前台。停车后可用 ~/nav.sh --from-map 切换。')
+        raise SystemExit('建图仍在前台。结束后可用 ~/nav.sh --from-map 切换。')
     keyboard = {}
     if pubs.get('/cmd_vel'):
         if pubs['/cmd_vel'] != ['/omni_keyboard']:
             raise SystemExit('另有速度发布者，未切换。请检查 rostopic info /cmd_vel。')
         if not explicit:
-            raise SystemExit('遥控仍在运行。请先按空格停车，Ctrl+C 存图退出后再运行 ~/nav.sh。')
+            raise SystemExit('遥控仍在运行。请先按空格结束遥控，Ctrl+C 存图退出后再运行 ~/nav.sh。')
         key_pid, key = local_process(master, '/omni_keyboard')
         if key[0] != 'keyboard':
             raise SystemExit('无法确认遥控属于本项目，未切换。')
@@ -72,11 +72,11 @@ def handoff(master, mode):
     explicit = mode == '--from-map'
     launch, keyboard = inspect_session(master, explicit)
     if mode == '--check':
-        print('本项目后台建图仍在运行。~/nav.sh 将确认停车、另存地图后切换。')
+        print('本项目后台建图仍在运行。~/nav.sh 将确认会话结束并另存地图后切换。')
         return
     if os.getenv('MAP'):
         check_map()
-    print('检测到本项目建图，正在确认停车并另存地图…')
+    print('检测到本项目建图，正在确认会话结束并另存地图…')
     if keyboard:
         session.stop(keyboard, signal.SIGINT, 5)
     session.confirm_stop()

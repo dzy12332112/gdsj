@@ -156,6 +156,7 @@ class ReturnTests(unittest.TestCase):
         self.assertFalse(self.car.sweeps)
 
     def test_retrace_needs_a_clear_observed_trail(self):
+        self.cfg.update(rival_policy='defensive', ignore_rival_lidar=False)
         game, car = self.game, self.car
         car.q = (1.53, 1., math.pi)
         self.assertFalse(game.release_lane([]))

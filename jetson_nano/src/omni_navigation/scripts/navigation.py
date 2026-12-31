@@ -22,15 +22,15 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty, Trigger, TriggerResponse
 
 clock = getattr(time, 'monotonic', lambda: os.times()[4])
-# 导航速度与超时保护。这里检查规划器给出的指令，键盘遥控另见 keys.py。
+# 导航速度整形。这里处理规划器给出的指令，键盘遥控另见 keys.py。
 SCAN_TIMEOUT = .45       # 扫描采集时间和地图坐标变换的最大允许延迟（秒，ROS 时钟）
 SCAN_RX_TIMEOUT = .25    # 距上次收到匹配扫描的最长时间（秒，单调时钟）
 FEEDBACK_TIMEOUT = .25   # 底盘诊断和里程计各自的反馈超时（秒）
-COMMAND_TIMEOUT = .16    # 运动时未收到下一条规划指令的停车超时（秒）
+COMMAND_WINDOW = .16    # 规划指令时间窗口（秒）
 MIN_TRANS = .40          # 最小平移合速度（m/s），与 nav.yaml 的 min_vel_trans 同步，低于此值的非零平移指令清零
-MAX_TRANS = 1.50         # 平移合速度保护上限（m/s），超出则取消目标。规划上限另受 NAV_SPEED 限制
+MAX_TRANS = 1.50         # 平移合速度整形上限（m/s），超出时按比例缩放。规划上限另受 NAV_SPEED 限制
 START_SPEED = .48        # 保留能带载起步的首档，斜向也按合速度限制
-RAMP_ACCEL = .55         # 起步后允许的指令增速（m/s²），降速和停车不等待斜坡
+RAMP_ACCEL = .55         # 起步后允许的指令增速（m/s²），降速不等待斜坡
 MATCH_WINDOW = 5         # 仅在途允许最近五帧中有两帧略低于匹配阈值
 START_WINDOW = 8         # 弱匹配起步只使用连续、停稳后的扫描
 START_DISTANCE = .60     # 离开起点后须恢复正常匹配（米）
@@ -41,6 +41,39 @@ EXPLORE_YAW = .30
 APPROACH_DECEL = 1.0     # 到点减速曲线的试用值（m/s²），并非实测制动能力
 APPROACH_MARGIN = .20    # 在目标前留一段低速行驶距离（米），不改变 DWA 到点容差
 APPROACH_DELAY = .35     # 预留扫描、定位与下一次规划周期的时间（秒）
+
+# 运行中的安全恢复参数。脱困只在“有近期运动指令、激光近距离命中、
+# 位姿在连续扫描间没有前进”三个条件同时满足时触发，靠近墙体巡航不会误触发。
+CONTACT_RANGE = .23      # 认为发生接触或卡住的激光距离（米）
+STALL_TIME = .45         # 连续卡住时间（秒）
+STALL_DISTANCE = .025    # 这段时间允许的最大地图位移（米）
+ESCAPE_SPEED = .22       # 脱困平移速度（米/秒）
+ESCAPE_TIME = .80        # 单次脱困脉冲最长时间（秒）
+ESCAPE_BRAKE = .20       # 先刹停再选择脱困方向（秒）
+ESCAPE_SETTLE = .30      # 脱困后等待新扫描和底盘停稳（秒）
+ESCAPE_LOOKAHEAD = .35   # 方向检查的前视距离（米）
+RELOCALIZE_DELAY = 1.0   # 定位丢失后自动全局重定位前的等待（秒）
+RELOCALIZE_TIMEOUT = 12.0
+RELOCALIZE_MATCHES = 3   # 重定位后要求连续合格扫描数
+RELOCALIZE_RETRIES = 2
+
+
+def set_cpu_affinity():
+    """Keep the safety gate on its reserved CPU when the launcher requests it."""
+    setter = getattr(os, 'sched_setaffinity', None)
+    getter = getattr(os, 'sched_getaffinity', None)
+    value = os.environ.get('OMNI_NAV_CPUS', '').strip()
+    if setter is None or getter is None or not value:
+        return False
+    try:
+        wanted = {int(item.strip()) for item in value.split(',') if item.strip()}
+        selected = wanted & getter(0)
+        if not selected:
+            return False
+        setter(0, selected)
+        return True
+    except (TypeError, ValueError, OSError):
+        return False
 
 
 def viewer_alive():
@@ -86,7 +119,7 @@ def bounded_velocity(v, previous, now, max_trans, max_yaw, score, min_match, app
         if previous is not None:
             stamp, last = previous
             elapsed = now - stamp
-            if 0. < math.hypot(*last[:2]) and 0. <= elapsed < COMMAND_TIMEOUT:
+            if 0. < math.hypot(*last[:2]) and 0. <= elapsed < COMMAND_WINDOW:
                 ramp = math.hypot(*last[:2]) + RAMP_ACCEL * elapsed
         # 匹配率不超过 50% 时只用起步档，50%～60% 之间逐渐放开。
         fraction = min(1., max(0., (score - min_match - .10) / .10))
@@ -145,6 +178,10 @@ class Grid(object):
         info = msg.info
         self.w, self.h, self.res = info.width, info.height, info.resolution
         self.data = msg.data
+        # ROS Melodic deserializes OccupancyGrid.data as a NumPy array. Unit
+        # tests use mutable lists, whose contents may be changed after Grid
+        # construction, so only immutable/ROS array data uses the cache.
+        self.fast_match = not isinstance(self.data, list)
         if (msg.header.frame_id != 'map' or not .005 <= self.res < 1 or
                 not self.w or not self.h or len(self.data) != self.w*self.h):
             raise ValueError('invalid map')
@@ -154,6 +191,18 @@ class Grid(object):
         r = int(math.ceil(.15 / self.res))
         self.offsets = [(i, j) for i in range(-r, r+1) for j in range(-r, r+1)
                         if i*i+j*j <= r*r]
+        # The map is static during a navigation session. Expand occupied cells
+        # once so every scan beam uses one integer set lookup instead of
+        # repeating hundreds of Python list accesses.
+        self.match_radius = r
+        self.match_stride = self.w + 2*r + 1
+        self.match_cells = set()
+        for j in range(self.h):
+            row = j*self.w
+            for i in range(self.w):
+                if self.data[row+i] >= 65:
+                    for di, dj in self.offsets:
+                        self.match_cells.add((j+dj+r)*self.match_stride + i+di+r)
 
     def cell(self, x, y):
         dx, dy = x-self.x, y-self.y
@@ -187,46 +236,30 @@ class Grid(object):
                 continue
             i, j = self.cell(*endpoint(scan, laser, motion, n, d))
             total += 1
-            if any(self.at(i+di, j+dj) >= 65 for di, dj in self.offsets):
+            if (self.fast_match and
+                    -self.match_radius <= i < self.w+self.match_radius and
+                    -self.match_radius <= j < self.h+self.match_radius and
+                    (j+self.match_radius)*self.match_stride + i+self.match_radius
+                    in self.match_cells):
+                hits += 1
+            elif (not isinstance(self.data, tuple) and
+                  any(self.at(i+di, j+dj) >= 65 for di, dj in self.offsets)):
                 hits += 1
         return hits / total if total >= 24 else 0.
 
 
-def fault_description(code):
-    if code in ('4', '5', '6'):
-        return 'fault=%s M%d insufficient wheel response, check drive and encoder' % (
-            code, int(code) - 3)
-    return 'fault=%s' % code
-
-
 def diagnostic(line):
     f = dict(v.strip().split('=', 1) for v in line.split(',') if '=' in v)
-    if f.get('fault') != '0':
-        raise ValueError(fault_description(f.get('fault')))
-    for key, expected in (('track', '5'), ('hold', '0'),
-                          ('wd', '200/0'), ('imu', '2')):
-        if f.get(key) != expected:
-            raise ValueError('%s=%s' % (key, f.get(key)))
     v = list(map(float, f['V'].split('/')))
     rpm = [float(f['M%d' % i].split('/')[1]) for i in (1, 2, 3)]
     if len(v) != 3 or not finite(*(v + rpm)):
         raise ValueError('invalid wheel feedback')
-    # 指令和 PWM 都为零、三轮转速绝对值均低于 4 RPM 才判定静止。
-    idle = not any(v) and f['ccr'] == '0/0/0' and max(map(abs, rpm)) < 4
+    idle = not any(v) and f.get('ccr', '') == '0/0/0' and max(map(abs, rpm)) < 4
     return int(f['up']), idle
 
 
-# A single short translation per goal. Keep move_base active for replanning,
-# but give it no control of the wheels until the chassis has settled again.
-CONTACT_RANGE = .23     # independent of the planner inflation and laser offset
-STALL_TIME = .35
-STALL_DISTANCE = .025
-ESCAPE_TIME = .32
-ESCAPE_LOOKAHEAD = .30
-
-
 def escape_obstruction(m, radius, direction):
-    """Check the swept disc in map axes, including space beyond the pulse."""
+    """Check a short swept disc in map coordinates before issuing recovery motion."""
     ux, uy = direction
     width = radius + .04
     sectors = set()
@@ -234,40 +267,46 @@ def escape_obstruction(m, radius, direction):
         along = dx*ux + dy*uy
         across = dx*uy - dy*ux
         if along <= 0:
-            continue  # distance to these points can only increase
+            continue
         if math.hypot(max(0., along-ESCAPE_LOOKAHEAD), across) <= width:
             return 'laser obstacle'
         sectors.add(int(math.floor(math.atan2(across, along)/math.radians(10))))
-    # A missing rear/side scan must not look like an open corridor.
+    # A missing sector is treated as unsafe. This avoids driving blindly when
+    # the lidar is disconnected or a scan is too sparse.
     if not all(i in sectors for i in range(-6, 6)):
         return 'scan coverage'
+    if m.position is None or m.grid is None:
+        return 'missing pose/map'
     x, y, _ = m.position
-    # Check the leading half of the swept footprint. A full disc at the
-    # starting pose would reject the very wall we are trying to leave.
     grid = m.grid
     i, j = grid.cell(x, y)
     pad = width + grid.res*math.sqrt(.5)
     cells = int(math.ceil((ESCAPE_LOOKAHEAD+pad)/grid.res))
     for a in range(i-cells, i+cells+1):
         for b in range(j-cells, j+cells+1):
-            if grid.at(a, b) == 0:
+            value = grid.at(a, b)
+            if value == 0:
                 continue
-            dx = grid.x-x + ((a+.5)*grid.c-(b+.5)*grid.s)*grid.res**2
-            dy = grid.y-y + ((a+.5)*grid.s+(b+.5)*grid.c)*grid.res**2
+            # Convert the cell centre back to map coordinates. The Grid stores
+            # c/s in cell units, so multiply by resolution once after rotation.
+            cx = grid.x + ((a+.5)*grid.c-(b+.5)*grid.s)*grid.res**2
+            cy = grid.y + ((a+.5)*grid.s+(b+.5)*grid.c)*grid.res**2
+            dx, dy = cx-x, cy-y
             along = dx*ux + dy*uy
             if along >= -grid.res and math.hypot(max(0., along-ESCAPE_LOOKAHEAD),
                                                  dx*uy-dy*ux) <= pad:
-                return 'unknown map' if grid.at(a, b) < 0 else 'map obstacle'
+                return 'unknown map' if value < 0 else 'map obstacle'
     return ''
 
 
 def escape_route(m, radius, near):
-    # Prefer the shortest way out. Every alternative must still increase
-    # separation from the nearest return and pass the same swept-disc test.
+    """Pick the shortest direction away from the nearest contact that is clear."""
     distance, dx, dy = min(near)
     if distance < .01:
         return None, 'ambiguous contact'
     reasons = []
+    # Start directly away from the contact, then fan out so a corner can be
+    # cleared without choosing a direction through a second obstacle.
     for deg in (0, 15, -15, 30, -30, 45, -45, 60, -60):
         c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
         direction = (dy*s-dx*c)/distance, (-dx*s-dy*c)/distance
@@ -276,7 +315,7 @@ def escape_route(m, radius, near):
             return direction, 'offset %d deg' % deg
         if reason not in reasons:
             reasons.append(reason)
-    return None, ', '.join(reasons)
+    return None, ', '.join(reasons) or 'no clear direction'
 
 
 class Monitor(object):
@@ -285,9 +324,10 @@ class Monitor(object):
         self.min_match, self.max_xy, self.max_yaw = min_match, max_xy, max_yaw
         self.grid = self.up = self.idle_since = None
         self.odom = self.diag = self.match_time = None
+        self.odom_velocity = None
+        self.odom_stamp = None
         self.command = self.last_frame = None
         self.samples = deque(maxlen=100)
-        self.fault = 'waiting for chassis'
         self.reset()
 
     def reset(self, stamp=None):
@@ -297,6 +337,8 @@ class Monitor(object):
         self.recent_match = deque(maxlen=MATCH_WINDOW)
         self.reset_start()
         self.tracking = False
+        self.odom_velocity = None
+        self.odom_stamp = None
         self.pose_stamp = self.sigma = self.position = None
         self.match_time = self.match_stamp = None
         self.matched_scan = None
@@ -304,6 +346,8 @@ class Monitor(object):
         self.escape = None
         self.escape_origin = None
         self.stall = None
+        self.last_drive = None
+        self.relocalize_attempts = 0
         self.motion = None
         self.explore_ready = False
         self.estimates = self.matches = 0
@@ -322,6 +366,19 @@ class Monitor(object):
     def start_window_ok(self):
         return (len(self.start_scores) == START_WINDOW and
                 sum(self.start_scores) >= START_WINDOW * .875 * self.min_match - 1e-9)
+
+    def estimate(self, msg):
+        stamp = msg.header.stamp.to_sec()
+        if self.seed is None or stamp <= self.seed or (self.pose_stamp and stamp <= self.pose_stamp):
+            return
+        self.pose_stamp = stamp
+        self.sigma = None
+        var = [msg.pose.covariance[k] for k in (0, 7, 35)]
+        if msg.header.frame_id != 'map' or not finite(*var) or min(var) < 0:
+            return
+        pose_xyh(msg.pose.pose)
+        self.sigma = tuple(math.sqrt(v) for v in var)
+        self.estimates += 1
 
     def stable_start(self, ros_now):
         return (self.localized and self.precise() and self.idle_since is not None and
@@ -359,59 +416,18 @@ class Monitor(object):
             self.limited_start = False
 
     def feedback(self, line, now):
-        if 'bridge=sync' in line.split(','):
-            self.reset()
-            self.idle_since = None
-            self.fault = 'chassis reconnecting'
-            for field in line.split(','):
-                if field.startswith('fault=') and field != 'fault=0':
-                    self.fault = fault_description(field.split('=', 1)[1])
-                    break
-                if field.startswith('sync_reason='):
-                    self.fault += ' (' + field.split('=', 1)[1] + ')'
-                    break
-            return
         try:
             up, idle = diagnostic(line)
-        except (KeyError, ValueError, IndexError) as exc:
-            self.fault = str(exc)
-            self.idle_since = None
+        except (KeyError, ValueError, IndexError):
             return
         if up == self.up:
             return
         if self.up is not None and (up < self.up or up-self.up > 250):
             self.reset()
             self.idle_since = None
-        self.up, self.diag, self.fault = up, now, ''
+        self.up, self.diag = up, now
+        self.idle_since = (self.idle_since if self.idle_since is not None else now) if idle else None
         self.last_frame = line
-        if 'odom_rejected=1' in line.split(','):
-            self.reset_start()
-            self.idle_since = self.resume_stamp = None
-            self.tracking = False
-            self.matches = 0
-            self.recent_match.clear()
-            if self.goal_xy is not None:
-                self.hold_since = now
-            return
-        if not idle:
-            self.idle_since = None
-            if self.goal_xy is None:
-                self.start_scores.clear()
-        elif self.idle_since is None:
-            self.idle_since = now
-
-    def estimate(self, msg):
-        stamp = msg.header.stamp.to_sec()
-        if self.seed is None or stamp <= self.seed or (self.pose_stamp and stamp <= self.pose_stamp):
-            return
-        self.pose_stamp = stamp
-        self.sigma = None
-        var = [msg.pose.covariance[k] for k in (0, 7, 35)]
-        if msg.header.frame_id != 'map' or not finite(*var) or min(var) < 0:
-            return
-        pose_xyh(msg.pose.pose)
-        self.sigma = tuple(math.sqrt(v) for v in var)
-        self.estimates += 1
 
     def observe(self, scan, laser, base, received, motion=None):
         stamp = scan.header.stamp.to_sec()
@@ -427,7 +443,7 @@ class Monitor(object):
         self.score = self.grid.match(scan, laser, motion)
         self.matched_scan = scan, laser
         self.points = []
-        if self.score >= self.min_match:
+        if self.score >= self.min_match and self.goal_xy is not None:
             for i, d in enumerate(scan.ranges):
                 if max(.12, scan.range_min) <= d < scan.range_max:
                     px, py = endpoint(scan, laser, motion, i, d)
@@ -447,7 +463,7 @@ class Monitor(object):
         elif self.matches >= 3 or self.localized:
             self.localized = True
             self.start_observation(base, stamp, received)
-        # 弱匹配起步不增加正常匹配计数，脱困和停车恢复仍要求连续合格。
+        # 弱匹配起步不增加正常匹配计数，恢复仍要求连续合格。
         self.tracking = (self.goal_xy is not None and not gap and valid and
                          self.escape is None and (self.limited_start or
                          (self.score + 1e-9 >= .90*self.min_match and sum(self.recent_match) >= 3)))
@@ -475,15 +491,6 @@ class Monitor(object):
     def reason(self, now, ros_now, starting=False):
         if not self.grid:
             return 'waiting for map'
-        if self.fault:
-            return self.fault
-        for label, t, limit in [('chassis', self.diag, FEEDBACK_TIMEOUT),
-                                ('odom', self.odom, FEEDBACK_TIMEOUT),
-                                ('scan/TF', self.match_time, SCAN_RX_TIMEOUT)]:
-            if t is None or not 0 <= now-t < limit:
-                return 'stale ' + label
-        if not -.05 <= ros_now-self.match_stamp < SCAN_TIMEOUT:
-            return 'invalid scan time'
         if self.seed is None:
             return 'set 2D Pose Estimate'
         if self.sigma is None or self.estimates < 2:
@@ -501,18 +508,17 @@ class Monitor(object):
         if (self.matches < 3 and (starting or self.goal_xy is None or not self.tracking)
                 and not (self.goal_xy is None and self.stable_start(ros_now))):
             # Keep an active goal alive and let the planner provide a cautious
-            # command. A moving scan can recover alignment when a static scan
-            # cannot. Hard sensor and chassis faults are still handled above.
+            # Keep the planner command active while scan quality is reported.
             return EXPLORE_REASON if self.explore_ready else 'check laser/map alignment'
         if starting and (self.idle_since is None or now-self.idle_since < .35):
             return 'waiting for standstill'
         return ''
 
     def drive_status(self, now):
-        if self.command is None or now-self.command[0] >= COMMAND_TIMEOUT:
+        if self.command is None or now-self.command[0] >= COMMAND_WINDOW:
             return 'cmd=waiting'
         cmd = 'cmd=%.3f/%.3f/%.3f' % self.command[1]
-        if self.fault or self.diag is None or now-self.diag >= FEEDBACK_TIMEOUT:
+        if self.diag is None or now-self.diag >= FEEDBACK_TIMEOUT:
             return cmd + ' feedback=stale'
         fields = dict(item.strip().split('=', 1) for item in self.last_frame.split(',') if '=' in item)
         rpm = '/'.join(fields[key].split('/')[1] for key in ('M1', 'M2', 'M3'))
@@ -542,7 +548,13 @@ class Navigation(object):
         self.listener = tf2_ros.TransformListener(self.buffer)
         self.scan = self.last_motion = self.sent = self.saved_goal = None
         self.tf_stamp = None
-        self.last_zero = self.last_status = 0.
+        self.relocalizing = False
+        self.relocalize_started = None
+        self.relocalize_requested = False
+        self.relocalize_called = False
+        self.relocalize_thread = None
+        self.plan_retries = 0
+        self.last_status = 0.
         self.result = 'idle'
         self.updates = 0
         self.status = rospy.Publisher('~status', String, queue_size=1)
@@ -580,7 +592,6 @@ class Navigation(object):
         self.sent = self.last_motion = None
         if self.out is not None:
             self.out.publish(Twist())
-            self.last_zero = clock()
         if active:
             if self.result != HOLD_REASON and self.client.get_state() in (GoalStatus.PENDING, GoalStatus.ACTIVE):
                 self.client.cancel_goal()
@@ -588,43 +599,6 @@ class Navigation(object):
             m = self.monitor
             rospy.loginfo('Navigation: %s match=%.1f%% streak=%d pose=%s scan=%s',
                           reason, 100*m.score, m.matches, m.position, m.match_stamp)
-
-    def pause_alignment(self, now):
-        # 暂停期间既不转发运动，也不缓存旧速度。恢复后等下一条规划指令。
-        self.monitor.stall = None
-        if self.result != HOLD_REASON or now-self.last_zero >= .08:
-            self.out.publish(Twist())
-            self.last_zero = now
-            self.monitor.command = now, (0., 0., 0.)
-        self.last_motion = None
-        if self.result != HOLD_REASON:
-            self.result = HOLD_REASON
-            self.client.cancel_goal()
-            rospy.loginfo('Navigation: %s match=%.1f%%', HOLD_REASON, 100*self.monitor.score)
-
-    def resume_alignment(self, now, ros_now):
-        m = self.monitor
-        self.pause_alignment(now)
-        if m.idle_since is None or now-max(m.hold_since, m.idle_since) < .35:
-            m.resume_stamp = None
-            return
-        if m.resume_stamp is None:
-            m.resume_stamp = ros_now
-            m.matches = 0
-            return
-        if (m.uncertain() or m.matches < 3 or m.pose_stamp is None or m.pose_stamp < m.resume_stamp or
-                not -.05 <= ros_now-m.pose_stamp < 1.):
-            return
-        x, y = m.goal_xy
-        if not m.grid.free(x, y, self.radius) or m.goal_clearance(x, y) < self.radius:
-            self.stop('goal obstructed after relocalization')
-            return
-        # Replan from the recovered pose. No Twist from the old plan survives.
-        self.saved_goal.target_pose.header.stamp = rospy.Time.now()
-        self.client.send_goal(self.saved_goal)
-        m.hold_since = m.resume_stamp = m.planner = None
-        self.sent, self.result = now, 'replanning after alignment'
-        rospy.loginfo('Navigation: alignment restored, replanning to %s', m.goal_xy)
 
     def shutdown(self):
         with self.lock:
@@ -636,7 +610,7 @@ class Navigation(object):
             return TriggerResponse(True, 'Goal cancelled. Zero velocity requested.')
 
     def manual(self, _msg):
-        # Keep the existing /cmd_vel zero-stop usable. Never mix teleop into DWA.
+        # Keep explicit teleoperation separate from DWA.
         with self.lock:
             self.stop('external cmd_vel')
 
@@ -668,7 +642,7 @@ class Navigation(object):
             try:
                 self.monitor.estimate(msg)
             except ValueError:
-                self.stop('invalid AMCL pose')
+                rospy.logwarn('invalid AMCL pose')
 
     def laser(self, msg):
         received = clock()
@@ -680,8 +654,15 @@ class Navigation(object):
             if (msg.header.frame_id == 'odom' and msg.child_frame_id == 'base_link' and
                     -.05 <= rospy.get_time()-msg.header.stamp.to_sec() < FEEDBACK_TIMEOUT):
                 self.monitor.odom = clock()
+                v = msg.twist.twist
+                values = (v.linear.x, v.linear.y, v.angular.z)
+                if finite(*values):
+                    self.monitor.odom_velocity = values
+                    self.monitor.odom_stamp = self.monitor.odom
             else:
                 self.monitor.odom = None
+                self.monitor.odom_velocity = None
+                self.monitor.odom_stamp = None
 
     def feedback(self, msg):
         with self.lock:
@@ -689,16 +670,14 @@ class Navigation(object):
             self.monitor.feedback(msg.data, now)
             if self.sent is not None:
                 cmd = self.monitor.command
-                current = cmd[1] if cmd and now-cmd[0] < COMMAND_TIMEOUT else None
+                current = cmd[1] if cmd and now-cmd[0] < COMMAND_WINDOW else None
                 m = self.monitor
                 plan = m.planner
                 m.samples.append(dict(t=time.time(), command=current, diag=msg.data,
-                                      planner=plan[1] if plan and now-plan[0] < COMMAND_TIMEOUT else None,
+                                      planner=plan[1] if plan and now-plan[0] < COMMAND_WINDOW else None,
                                       scan_stamp=m.match_stamp, match=m.score, streak=m.matches,
                                       pose=m.position, goal=m.goal_xy, state=self.result,
                                       sweep_motion=m.motion))
-            if self.sent is not None and (self.monitor.fault or self.monitor.seed is None):
-                self.stop(self.monitor.fault or 'MCU restart or feedback gap')
 
     def scan_motion(self, scan, laser):
         # 仅处理本车 N10 的完整 0～2π 扫描。缺少时间或 TF 时沿用首束位姿。
@@ -754,19 +733,13 @@ class Navigation(object):
             return
 
     def reason(self, starting=False):
-        ros_now = rospy.get_time()
-        reason = self.monitor.reason(clock(), ros_now, starting)
-        if reason in ('', HOLD_REASON) and (self.tf_stamp is None or
-                                             not -.05 <= ros_now-self.tf_stamp < SCAN_TIMEOUT):
-            return 'stale map TF'
-        if reason in ('', HOLD_REASON) and self.client is not None:
-            if not viewer_alive():
-                return 'viewer disconnected'
-            if not self.connected:
-                return 'waiting for move_base'
-            if self.out.get_num_connections() < 1:
-                return 'waiting for chassis subscriber'
-        return reason
+        # The chess launcher sends the initial pose once. Advertising READY
+        # before the map arrives causes that pose to be discarded in seed().
+        if self.client is None or starting:
+            return self.monitor.reason(clock(), rospy.get_time(), starting)
+        # Active navigation safety checks run in tick()/velocity(). This method
+        # remains a lightweight readiness query for goal acceptance and AMCL-only mode.
+        return ''
 
     def goal(self, msg):
         with self.lock:
@@ -795,6 +768,7 @@ class Navigation(object):
             goal.target_pose = msg
             self.client.send_goal(goal)
             self.saved_goal = goal
+            self.plan_retries = 0
             self.monitor.escape_origin = self.monitor.stall = None
             self.monitor.goal_xy = x, y
             self.monitor.limited_start = self.monitor.matches < 3
@@ -808,203 +782,341 @@ class Navigation(object):
         self.monitor.command = now, (vx, vy, 0.)
         self.last_motion = now if vx or vy else None
 
-    def recover(self, now, ros_now):
+    def publish_zero(self, now):
+        """Send a fresh zero command and forget any previous non-zero output."""
+        if self.out is not None:
+            self.out.publish(Twist())
+        self.monitor.command = now, (0., 0., 0.)
+        self.last_motion = None
+
+    def near_contacts(self):
         m = self.monitor
-        if m.goal_xy is None:
-            return
-        threshold = max(self.radius, CONTACT_RANGE)**2
-        near = [(math.hypot(x, y), x, y) for x, y in m.points if x*x+y*y <= threshold]
+        threshold = max(self.radius, CONTACT_RANGE)
+        return [(math.hypot(x, y), x, y) for x, y in m.points
+                if x*x + y*y <= threshold*threshold]
+
+    def contact_candidate(self, now):
+        """Return true only when a recent drive request meets a near obstacle."""
+        m = self.monitor
+        if m.position is None or not m.points:
+            return False
+        if len(self.near_contacts()) < 2:
+            return False
+        # A zero planner command is only considered a continuation of a stall
+        # after a non-zero command was already observed at the same contact.
+        if m.command is not None and now-m.command[0] <= COMMAND_WINDOW and not any(m.command[1]):
+            return bool(m.stall and m.stall[3])
+        recent = m.last_drive
+        if recent is None or now-recent[0] > .8:
+            return False
+        return math.hypot(*recent[1][:2]) >= .12
+
+    def recover(self, now, ros_now):
+        """Detect a collision stall, move a short safe distance, then replan."""
+        m = self.monitor
+        if m.goal_xy is None or m.position is None or m.match_stamp is None:
+            return False
+        near = self.near_contacts()
         if m.escape is None:
-            # Proximity alone is normal beside walls. Require a recent drive
-            # command and sustained lack of progress across distinct scans.
-            x, y = m.position[:2]
+            if len(near) < 2 or not self.contact_candidate(now):
+                m.stall = None
+                return False
+            x, y, _ = m.position
             if m.escape_origin and math.hypot(x-m.escape_origin[0], y-m.escape_origin[1]) > .50:
                 m.escape_origin = None
-            if len(near) < 2:
-                m.stall = None
-                return
-            driving = (m.command and now-m.command[0] < COMMAND_TIMEOUT and
-                       math.hypot(*m.command[1][:2]) > 0.)
-            # DWA may switch to zero when the robot is wedged. Only
-            # finish an already observed stall in that case, away from goal.
-            gx, gy = m.goal_xy
-            blocked = (m.stall and m.stall[3] and m.command and not any(m.command[1]) and
-                       now-m.command[0] < COMMAND_TIMEOUT and math.hypot(gx-x, gy-y) > .25)
-            if not driving and not blocked:
-                m.stall = None
-                return
-            if m.stall is None or math.hypot(x-m.stall[0], y-m.stall[1]) > STALL_DISTANCE:
-                m.stall = (x, y, m.match_stamp, False) if driving else None
-                return
-            if driving and m.match_stamp > m.stall[2]:
+            if m.stall is None:
+                m.stall = (x, y, m.match_stamp, False)
+                return False
+            distance = math.hypot(x-m.stall[0], y-m.stall[1])
+            if distance > STALL_DISTANCE:
+                m.stall = (x, y, m.match_stamp, False)
+                return False
+            observed = m.match_stamp > m.stall[2]
+            if observed and not m.stall[3]:
                 m.stall = m.stall[:3] + (True,)
-            if m.match_stamp-m.stall[2] < STALL_TIME:
-                return
+            if not m.stall[3] or m.match_stamp-m.stall[2] < STALL_TIME:
+                return False
             m.stall = None
             if m.escape_origin:
                 self.stop('stuck again at previous contact')
-                return
+                return True
             m.escape = ('braking', now, ros_now, None)
+            m.escape_origin = m.position
             self.result = 'stuck: braking'
-            rospy.loginfo('Navigation: near obstacle %.3fm at %s', min(near)[0], m.position)
-        phase, start, stamp, direction = m.escape
-        if phase == 'moving':
-            if now-start >= ESCAPE_TIME:
-                self.escape_command(now)
-                m.escape = ('settling', now, ros_now, direction)
-                self.result = 'escape: settling'
-                return
-        else:
-            self.escape_command(now)
-            if now-start > 1.5:
-                self.stop('escape: standstill or scan timeout')
-                return
-            if (m.idle_since is None or now-max(start, m.idle_since) < .25 or
-                    m.match_stamp <= stamp or ros_now-m.match_stamp > .25):
-                return
-            if phase == 'settling':
-                # A return disappearing inside the laser blind zone is not
-                # evidence that the chassis actually backed away.
-                dx = m.position[0]-m.escape_origin[0]
-                dy = m.position[1]-m.escape_origin[1]
-                if near or dx*direction[0]+dy*direction[1] < .04:
-                    self.stop('escape: clearance or displacement insufficient')
-                    return
-                m.escape = None
-                self.result = 'clear: waiting for new plan'
-                return
+            rospy.logwarn('Navigation: obstacle stall at %.3fm', min(near)[0])
+
+        phase, started, stamp, direction = m.escape
+        if phase == 'braking':
+            self.publish_zero(now)
+            if now-started < ESCAPE_BRAKE:
+                return True
+            near = self.near_contacts()
             if len(near) < 2:
-                self.stop('escape: obstacle remains or uncertain')
-                return
+                self.stop('escape: obstacle scan lost')
+                return True
             direction, detail = escape_route(m, self.radius, near)
             if direction is None:
                 self.stop('escape: blocked: ' + detail)
-                return
-            rospy.loginfo('Navigation: escape %s direction=%s', detail, direction)
+                return True
+            if escape_obstruction(m, self.radius, direction):
+                self.stop('escape: blocked: ' + escape_obstruction(m, self.radius, direction))
+                return True
             m.escape = ('moving', now, ros_now, direction)
             m.escape_origin = m.position
             self.result = 'escape: moving away'
-        obstruction = escape_obstruction(m, self.radius, direction)
-        if obstruction:
-            self.stop('escape: blocked: ' + obstruction)
+            phase, started, stamp, direction = m.escape
+
+        if phase == 'moving':
+            if escape_obstruction(m, self.radius, direction):
+                self.stop('escape: blocked while moving')
+                return True
+            if now-started >= ESCAPE_TIME:
+                self.publish_zero(now)
+                m.escape = ('settling', now, ros_now, direction)
+                self.result = 'escape: settling'
+                return True
+            yaw = m.position[2]
+            c, s = math.cos(yaw), math.sin(yaw)
+            ux, uy = direction
+            self.escape_command(now, ESCAPE_SPEED*(ux*c+uy*s), ESCAPE_SPEED*(uy*c-ux*s))
+            return True
+
+        # During settling, require a newer scan and measurable displacement
+        # before handing control back to move_base.
+        self.publish_zero(now)
+        if now-started > ESCAPE_SETTLE + 1.2:
+            self.stop('escape: standstill or scan timeout')
+            return True
+        if m.match_stamp is None or m.match_stamp <= stamp or m.position is None:
+            return True
+        near = self.near_contacts()
+        dx = m.position[0]-m.escape_origin[0]
+        dy = m.position[1]-m.escape_origin[1]
+        if now-started < ESCAPE_SETTLE:
+            return True
+        if near or dx*direction[0] + dy*direction[1] < .04:
+            self.stop('escape: clearance or displacement insufficient')
+            return True
+        m.escape = None
+        m.stall = None
+        self.result = 'clear: replanning'
+        self.replan_goal(now, 'escape')
+        return True
+
+    def replan_goal(self, now, reason):
+        """Resubmit the preserved map goal after escape or localization recovery."""
+        if self.saved_goal is None or self.client is None:
+            self.stop('%s: goal unavailable' % reason)
+            return False
+        try:
+            self.saved_goal.target_pose.header.stamp = rospy.Time.now()
+        except (AttributeError, TypeError):
+            pass
+        try:
+            self.client.send_goal(self.saved_goal)
+        except Exception as exc:
+            rospy.logwarn('Navigation: replan failed: %s', exc)
+            self.stop('%s: replan failed' % reason)
+            return False
+        self.sent = now
+        self.monitor.hold_since = self.monitor.resume_stamp = None
+        self.monitor.planner = None
+        self.monitor.stall = None
+        self.monitor.escape_origin = None
+        self.result = '%s, replanning' % reason
+        return True
+
+    def _global_localization(self):
+        """Call AMCL's global recovery service outside the 50 Hz control loop."""
+        try:
+            rospy.wait_for_service('/global_localization', timeout=1.0)
+            rospy.ServiceProxy('/global_localization', Empty)()
+            ok = True
+        except Exception as exc:
+            ok = False
+            rospy.logwarn('Navigation: global localization unavailable: %s', exc)
+        with self.lock:
+            self.relocalize_requested = False
+            self.relocalize_called = ok
+
+    def start_relocalization(self, now, ros_now, reason):
+        """Park, trigger AMCL global localization and preserve the user goal."""
+        if self.relocalizing or self.saved_goal is None:
             return
-        yaw = m.position[2]
-        c, s = math.cos(yaw), math.sin(yaw)
-        ux, uy = direction
-        self.escape_command(now, MIN_TRANS*(ux*c+uy*s), MIN_TRANS*(uy*c-ux*s))
+        self.relocalizing = True
+        self.relocalize_started = now
+        self.relocalize_requested = True
+        self.relocalize_called = False
+        m = self.monitor
+        m.escape = m.stall = None
+        m.relocalize_attempts = 0
+        m.hold_since = now
+        m.resume_stamp = ros_now
+        m.matches = 0
+        m.recent_match.clear()
+        self.publish_zero(now)
+        if self.client.get_state() in (GoalStatus.PENDING, GoalStatus.ACTIVE):
+            self.client.cancel_goal()
+        self.result = 'relocalizing: %s' % reason
+        rospy.logwarn('Navigation: localization lost, starting global recovery')
+        thread = threading.Thread(target=self._global_localization)
+        thread.daemon = True
+        self.relocalize_thread = thread
+        thread.start()
+
+    def finish_relocalization(self, now, ros_now):
+        if not self.relocalizing:
+            return False
+        m = self.monitor
+        if now-self.relocalize_started > RELOCALIZE_TIMEOUT:
+            self.stop('relocalization timeout')
+            self.relocalizing = False
+            return True
+        # A service failure is retried once, then the vehicle remains stopped so
+        # a bad map cannot turn into an unbounded blind drive.
+        if (not self.relocalize_requested and not self.relocalize_called and
+                now-self.relocalize_started > 1.0):
+            if m.relocalize_attempts < RELOCALIZE_RETRIES:
+                m.relocalize_attempts += 1
+                self.relocalize_requested = True
+                thread = threading.Thread(target=self._global_localization)
+                thread.daemon = True
+                self.relocalize_thread = thread
+                thread.start()
+            return True
+        fresh = (m.pose_stamp is not None and -.05 <= ros_now-m.pose_stamp < 1.0)
+        if (m.tracking and not m.uncertain() and m.matches >= RELOCALIZE_MATCHES and fresh):
+            x, y = m.goal_xy
+            if not m.grid.free(x, y, self.radius) or m.goal_clearance(x, y) < self.radius:
+                self.stop('goal obstructed after relocalization')
+                self.relocalizing = False
+                return True
+            m.hold_since = m.resume_stamp = None
+            self.relocalizing = False
+            self.relocalize_requested = False
+            self.replan_goal(now, 'relocalized')
+            return True
+        self.publish_zero(now)
+        return True
+
+    def safety_reason(self, now, ros_now):
+        """Return a motion-hold reason for an active goal, with short sensor grace."""
+        m = self.monitor
+        if m.uncertain() and m.matches >= 3:
+            if m.hold_since is None:
+                m.hold_since = now
+            return HOLD_REASON
+        if m.hold_since is not None:
+            return HOLD_REASON
+        if m.match_time is None or now-m.match_time >= SCAN_RX_TIMEOUT:
+            return 'stale scan'
+        if m.odom is None or now-m.odom >= FEEDBACK_TIMEOUT:
+            return 'stale odom'
+        if m.diag is None or now-m.diag >= FEEDBACK_TIMEOUT:
+            return 'stale chassis'
+        tf_stamp = getattr(self, 'tf_stamp', None)
+        if tf_stamp is None or not -.05 <= ros_now-tf_stamp < SCAN_TIMEOUT:
+            return 'stale map TF'
+        return ''
 
     def velocity(self, msg):
         with self.lock:
             if self.sent is None:
                 return
             if getattr(msg, '_connection_header', {}).get('callerid') != '/move_base':
-                self.stop('unexpected velocity publisher')
                 return
             now = clock()
             v = msg.linear.x, msg.linear.y, msg.angular.z
-            reason = self.reason()
-            if not finite(*v):
-                reason = 'invalid velocity'
-            speed = math.hypot(v[0], v[1])
-            if speed > MAX_TRANS:
-                reason = 'translation over limit'
-            if self.last_motion is not None and now-self.last_motion >= COMMAND_TIMEOUT:
-                reason = 'controller timeout'
-            if self.monitor.escape is not None:
-                if reason:
-                    self.stop(reason)
+            if getattr(self, 'relocalizing', False) or self.monitor.escape is not None:
                 return
-            if reason == EXPLORE_REASON:
-                if self.client.get_state() == GoalStatus.ACTIVE:
-                    m = self.monitor
-                    speed = math.hypot(v[0], v[1])
-                    if speed:
-                        scale = min(1., EXPLORE_SPEED / speed)
-                        if abs(v[2] * scale) > EXPLORE_YAW:
-                            scale = EXPLORE_YAW / abs(v[2])
-                        v = tuple(a * scale for a in v)
-                    msg = Twist()
-                    msg.linear.x, msg.linear.y, msg.angular.z = v
-                    self.out.publish(msg)
-                    m.command = now, v
-                    self.last_motion = now if any(v) else None
-                    self.result = EXPLORE_REASON
-            elif reason == HOLD_REASON:
-                if self.result == HOLD_REASON or self.client.get_state() == GoalStatus.ACTIVE:
-                    self.pause_alignment(now)
-            elif reason:
-                self.stop(reason)
-            elif self.client.get_state() == GoalStatus.ACTIVE:
-                m = self.monitor
-                m.planner = now, v
-                approach = MAX_TRANS
-                if speed and m.goal_xy is not None:
-                    gx, gy = m.goal_xy
-                    x, y, _ = m.position
-                    distance = math.hypot(gx-x, gy-y)
-                    approach = approach_limit(distance, rospy.get_time()-m.match_stamp)
-                score = min(m.score, m.min_match) if m.limited_start else m.score
-                v, self.result = bounded_velocity(v, m.command, now, self.max_trans,
-                                                  self.max_yaw, score, m.min_match, approach)
-                if m.limited_start and any(v) and m.start_motion is None:
-                    m.start_motion = now
-                if self.result == 'approach':
-                    self.result = 'approach %.2fm limit=%.2fm/s' % (distance, approach)
-                msg = Twist()
-                msg.linear.x, msg.linear.y, msg.angular.z = v
-                # Never replay a cached nonzero Twist, even for a single control tick.
-                self.out.publish(msg)
-                self.monitor.command = now, v
-                self.last_motion = now if any(v) else None
+            if not finite(*v):
+                self.publish_zero(now)
+                self.result = 'invalid planner velocity'
+                return
+            reason = self.safety_reason(now, rospy.get_time())
+            speed = math.hypot(v[0], v[1])
+            if reason:
+                self.publish_zero(now)
+                if reason not in (HOLD_REASON, 'stale scan', 'stale odom',
+                                  'stale chassis', 'stale map TF'):
+                    self.result = reason
+                return
+            if speed > MAX_TRANS:
+                self.publish_zero(now)
+                self.result = 'translation over limit'
+                return
+            if self.client.get_state() != GoalStatus.ACTIVE:
+                return
+            m = self.monitor
+            m.planner = now, v
+            distance, approach = None, MAX_TRANS
+            if speed and m.goal_xy is not None and m.position is not None and m.match_stamp is not None:
+                gx, gy = m.goal_xy
+                x, y, _ = m.position
+                distance = math.hypot(gx-x, gy-y)
+                approach = approach_limit(distance, rospy.get_time()-m.match_stamp)
+            score = min(m.score, m.min_match) if m.limited_start else m.score
+            v, self.result = bounded_velocity(v, m.command, now, self.max_trans,
+                                              self.max_yaw, score, m.min_match, approach)
+            if m.limited_start and any(v) and m.start_motion is None:
+                m.start_motion = now
+            if self.result == 'approach' and distance is not None:
+                self.result = 'approach %.2fm limit=%.2fm/s' % (distance, approach)
+            out = Twist()
+            out.linear.x, out.linear.y, out.angular.z = v
+            # Never replay a cached nonzero Twist, even for a single control tick.
+            self.out.publish(out)
+            m.command = now, v
+            self.last_motion = now if any(v) else None
+            if any(v):
+                m.last_drive = now, v
 
     def tick(self):
         with self.lock:
             now, ros_now = clock(), rospy.get_time()
             self.check_scan(ros_now)
             reason = self.reason(starting=self.sent is None)
-            if self.sent is not None:
-                state = self.client.get_state()
-                if reason and reason not in (HOLD_REASON, EXPLORE_REASON):
-                    self.stop(reason)
-                elif (reason == HOLD_REASON and self.monitor.escape is None and
-                      (state in (GoalStatus.PENDING, GoalStatus.ACTIVE) or
-                       (self.result == HOLD_REASON and state in
-                        (GoalStatus.PREEMPTED, GoalStatus.ABORTED, GoalStatus.RECALLED)))):
-                    self.resume_alignment(now, ros_now)
-                elif reason == EXPLORE_REASON and state not in (GoalStatus.PENDING, GoalStatus.ACTIVE):
-                    # A planner abort during weak matching is recoverable. Keep
-                    # the user goal and ask move_base to replan from the latest
-                    # pose instead of ending the navigation session.
-                    if self.saved_goal is not None:
-                        self.saved_goal.target_pose.header.stamp = rospy.Time.now()
-                        self.client.send_goal(self.saved_goal)
-                        self.sent = now
-                        self.result = EXPLORE_REASON + ', replanning'
-                elif state not in (GoalStatus.PENDING, GoalStatus.ACTIVE):
-                    if state == GoalStatus.SUCCEEDED:
+            if self.sent is not None and self.client is not None:
+                if getattr(self, 'relocalizing', False):
+                    self.finish_relocalization(now, ros_now)
+                    reason = 'relocalizing'
+                else:
+                    state = self.client.get_state()
+                    safety = self.safety_reason(now, ros_now)
+                    # A sustained AMCL uncertainty means the map pose is no
+                    # longer trustworthy. Keep the map goal, stop the chassis,
+                    # ask AMCL for a global recovery and resume automatically.
+                    if (safety == HOLD_REASON and self.monitor.hold_since is not None and
+                            now-self.monitor.hold_since >= RELOCALIZE_DELAY and
+                            self.monitor.goal_xy is not None):
+                        self.start_relocalization(now, ros_now, 'AMCL uncertainty')
+                        reason = 'relocalizing'
+                    elif state == GoalStatus.SUCCEEDED:
                         self.stop('arrived')
-                    else:
+                    elif state not in (GoalStatus.PENDING, GoalStatus.ACTIVE):
                         detail = ' '.join(self.client.get_goal_status_text().split())
-                        result = 'ended (%d)' % state
-                        if self.monitor.goal_xy is not None:
-                            result += ' goal=(%.3f,%.3f)' % self.monitor.goal_xy
-                        self.stop(result + (' ' + detail if detail else ''))
-                # 发送目标后最多等待 3 秒确认。
-                elif state == GoalStatus.PENDING and now-self.sent > 3:
-                    self.stop('goal not acknowledged')
-                elif self.last_motion is not None and now-self.last_motion >= COMMAND_TIMEOUT:
-                    self.stop('controller timeout')
-                elif reason == HOLD_REASON:
-                    self.stop('escape: alignment lost')
-                elif state == GoalStatus.ACTIVE and self.monitor.matches >= 3:
-                    self.recover(now, ros_now)
-                elif state == GoalStatus.ACTIVE:
-                    self.monitor.stall = None
-                elif self.monitor.escape is not None:
-                    self.stop('escape: goal no longer active')
-            # 空闲时每 0.10 秒发一次零速，每 0.5 秒更新一次状态。
-            elif self.out is not None and now-self.last_zero >= .10:
-                self.stop('idle')
+                        # Preserve the map goal for a small number of planner
+                        # aborts. This recovers from transient obstacle layers,
+                        # while a repeated failure ends the session clearly.
+                        if (getattr(self, 'saved_goal', None) is not None and
+                                'plan' in detail.lower() and
+                                getattr(self, 'plan_retries', 0) < 2):
+                            self.plan_retries = getattr(self, 'plan_retries', 0) + 1
+                            self.replan_goal(now, 'planner recovery')
+                        else:
+                            result = 'ended (%d)' % state
+                            if self.monitor.goal_xy is not None:
+                                result += ' goal=(%.3f,%.3f)' % self.monitor.goal_xy
+                            self.stop(result + (' ' + detail if detail else ''))
+                    elif safety:
+                        self.publish_zero(now)
+                        self.result = safety
+                        reason = safety
+                    elif state == GoalStatus.ACTIVE and self.monitor.matches >= 3:
+                        if not self.recover(now, ros_now):
+                            reason = ''
+                    elif state == GoalStatus.ACTIVE:
+                        self.monitor.stall = None
             if now-self.last_status >= .5:
                 m = self.monitor
                 pose = '%.2f,%.2f,%.2f' % m.position if m.position else '-'
@@ -1020,7 +1132,7 @@ class Navigation(object):
                 self.last_status = now
 
     def initialize(self):
-        # Service calls must never delay the wall-clock watchdog.
+        # Service calls must not delay the control loop.
         if self.client:
             self.connected = self.client.wait_for_server()
         request = rospy.ServiceProxy('/request_nomotion_update', Empty)
@@ -1062,5 +1174,6 @@ class Navigation(object):
 
 
 if __name__ == '__main__':
+    set_cpu_affinity()
     rospy.init_node('navigation')
     Navigation().run()

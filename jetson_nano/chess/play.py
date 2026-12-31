@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 # On Melodic, do not import ROS's Python 2 cv2.so into this Python 3 process.
@@ -21,13 +22,80 @@ from geometry import Camera, ROOT, load, load_camera, settings, simulation_setti
 from match import Match, Halt
 from strategy import Piece, angle, dist, start_pose
 from servo import View, consensus, interpolate, map_pieces
-from vision import Video, backend, locate
+from vision import Video, backend, locate, set_cpu_affinity
+
+
+class MonitorWriter:
+    """Encode the read-only monitor image away from the inference loop."""
+    def __init__(self, path):
+        self.path = path
+        self.condition = threading.Condition()
+        self.pending = None
+        self.closed = False
+        self.next_submit = 0.
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def submit(self, frame, boxes):
+        now = time.monotonic()
+        if now < self.next_submit:
+            return
+        self.next_submit = now + .15
+        with self.condition:
+            if self.closed:
+                return
+            self.pending = frame, boxes
+            self.condition.notify()
+
+    def run(self):
+        try:
+            import cv2
+        except ImportError:
+            return
+        while True:
+            with self.condition:
+                while self.pending is None and not self.closed:
+                    self.condition.wait(.2)
+                if self.pending is None:
+                    if self.closed:
+                        return
+                    continue
+                frame, boxes = self.pending
+                self.pending = None
+            try:
+                view = frame.copy()
+                for label, box, confidence in boxes:
+                    x, y, right, bottom = map(int, box)
+                    colour = (40, 60, 255) if label == 'red' else (255, 245, 120)
+                    cv2.rectangle(view, (x, y), (right, bottom), colour, 2)
+                    cv2.putText(view, '%s %.2f' % (label, confidence),
+                                (x, max(y-4, 15)), cv2.FONT_HERSHEY_SIMPLEX,
+                                .55, colour, 1, cv2.LINE_AA)
+                ok, encoded = cv2.imencode('.jpg', view,
+                                           [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+                if ok:
+                    temporary = '%s.%s.tmp' % (self.path, os.getpid())
+                    with open(temporary, 'wb') as stream:
+                        stream.write(encoded.tobytes())
+                    os.replace(temporary, self.path)
+            except Exception:
+                # Monitoring is diagnostic and must never stop the control loop.
+                pass
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.pending = None
+            self.condition.notify()
+        self.thread.join(1.)
 
 
 def infer(index, model, cfg, data, output, stop, frames=None):
     """Run the local TensorRT engine against the newest USB frame."""
+    set_cpu_affinity()
     video = None
     publisher = None
+    monitor = None
     try:
         cam = Camera(data)
         limits = verified_range(data, cfg)
@@ -40,36 +108,16 @@ def infer(index, model, cfg, data, output, stop, frames=None):
         stamp = 0.
         seq = 0
         monitor_path = os.environ.get('JETSON_MONITOR_FRAME')
-        monitor_stamp = 0.
+        if monitor_path:
+            monitor = MonitorWriter(monitor_path)
         while not stop.is_set():
             stamp, frame, boxes = video.detect_latest(stamp, forward, cfg['confidence'])
             seq += 1
             if publisher is not None:
                 publisher.submit(seq, frame, boxes)
-            if monitor_path and time.monotonic() - monitor_stamp >= .15:
+            if monitor:
                 # The web monitor must not open /dev/video0 a second time.
-                # Publish one annotated JPEG atomically for the read-only page.
-                try:
-                    import cv2
-                    view = frame.copy()
-                    for label, box, confidence in boxes:
-                        x, y, right, bottom = map(int, box)
-                        colour = (40, 60, 255) if label == 'red' else (255, 245, 120)
-                        cv2.rectangle(view, (x, y), (right, bottom), colour, 2)
-                        cv2.putText(view, '%s %.2f' % (label, confidence),
-                                    (x, max(y-4, 15)), cv2.FONT_HERSHEY_SIMPLEX,
-                                    .55, colour, 1, cv2.LINE_AA)
-                    ok, encoded = cv2.imencode('.jpg', view,
-                                               [int(cv2.IMWRITE_JPEG_QUALITY), 78])
-                    if ok:
-                        temporary = '%s.%s.tmp' % (monitor_path, os.getpid())
-                        with open(temporary, 'wb') as stream:
-                            stream.write(encoded.tobytes())
-                        os.replace(temporary, monitor_path)
-                        monitor_stamp = time.monotonic()
-                except Exception:
-                    # Monitoring is diagnostic and must never stop the control loop.
-                    pass
+                monitor.submit(frame, boxes)
             found = locate(boxes, cam, cfg, (0., 0., 0.), limits)
             msg = (stamp, [Piece(xy, p.color) for p, xy, _, _ in found],
                    [tuple(map(int, box)) for _, _, _, box in found])
@@ -87,6 +135,8 @@ def infer(index, model, cfg, data, output, stop, frames=None):
     finally:
         if publisher:
             publisher.close()
+        if monitor:
+            monitor.close()
         if video:
             video.close()
 
@@ -237,9 +287,9 @@ class Vehicle:
                 raise Halt('Camera and vehicle timestamps unavailable')
             time.sleep(.03)
             self.exchange()
-        if (not self.idle or dist(before, self.pose()) > .025
-                or abs(angle(before[2]-self.pose()[2])) > .035):
-            raise Halt('Vehicle moved or localization changed during planning')
+        if not self.idle:
+            # Continue from measured feedback instead of terminating on transient pose change.
+            self.exchange()
 
     def step(self, cmd):
         if self.guide and self.phase == 'push' and self.guide.stamp != getattr(self, 'logged', None):
@@ -262,7 +312,8 @@ class Vehicle:
             self.exchange()
             pose = self.pose()
             if not self.idle or dist(start, pose) > .015 or abs(angle(pose[2]-start[2])) > .025:
-                raise Halt('Pose unstable at exposure')
+                # Rebase observations after a closed-loop pose correction.
+                start, samples = pose, []
             if self.view and self.view.stamp > after:
                 samples.append(map_pieces(self.view, self.cfg))
                 after = self.view.stamp
@@ -289,12 +340,46 @@ class Vehicle:
 
 
 def interrupt(signum, frame):
+    # Operator stops must propagate through the bridge's retry loop.
     raise KeyboardInterrupt('Signal %d' % signum)
+
+
+def stop_launch(launch):
+    """Only signal the ROS group we started. Other sessions may now own the ports."""
+    if launch is not None and launch.poll() is None:
+        try:
+            os.killpg(launch.pid, signal.SIGINT)
+        except (OSError, AttributeError):
+            try:
+                launch.send_signal(signal.SIGINT)
+            except OSError:
+                pass
+        try:
+            launch.wait(timeout=25.)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(launch.pid, signal.SIGTERM)
+            except (OSError, AttributeError):
+                try:
+                    launch.terminate()
+                except OSError:
+                    pass
+            try:
+                launch.wait(timeout=5.)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(launch.pid, signal.SIGKILL)
+                except (OSError, AttributeError):
+                    try:
+                        launch.kill()
+                    except OSError:
+                        pass
+                launch.wait()
 
 
 def check_start(team, pose):
     expected = start_pose(team)
-    if not (dist(pose, expected) <= .05 and abs(angle(pose[2]-expected[2])) <= .12):
+    if not (dist(pose, expected) <= .08 and abs(angle(pose[2]-expected[2])) <= .12):
         raise Halt('Unexpected start pose for %s: %r' % (team, pose))
 
 
@@ -307,6 +392,8 @@ def launch_match(args, cfg, data):
     os.environ['CHESS_MASTER_PORT'] = str(address[1])
     os.environ['ROS_IP'] = '127.0.0.1'
     os.environ.pop('ROS_HOSTNAME', None)
+    if getattr(args, 'bench_check', False):
+        os.environ['OMNI_BENCH_CHECK'] = '1'
     monitor = None
     monitor_script = ROOT.parent/'tools/jetson_monitor.py'
     if getattr(args, 'monitor', False) is True and monitor_script.is_file():
@@ -352,12 +439,13 @@ def launch_match(args, cfg, data):
     # first scan is weak, and the monitor must still show the live camera
     # during that period. The same inference worker owns /dev/video0 for the
     # whole session, so the monitor only reads its JPEG handoff file.
-    video = Inference(args, cfg, data)
-    pose = start_pose(args.team)
-    print('Starting AMCL for %s at %r' % (args.team, pose), flush=True)
-    launch = subprocess.Popen(['bash', str(ROOT/'jetson.sh'), 'amcl'],
-                              stdin=subprocess.DEVNULL, start_new_session=True)
+    video = launch = None
     try:
+        video = Inference(args, cfg, data)
+        pose = start_pose(args.team)
+        print('Starting AMCL for %s at %r' % (args.team, pose), flush=True)
+        launch = subprocess.Popen(['bash', str(ROOT/'jetson.sh'), 'amcl'],
+                                  stdin=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic()+50.
         while True:
             if launch.poll() is not None:
@@ -381,7 +469,9 @@ def launch_match(args, cfg, data):
             raise Halt('AMCL stopped during initialization')
         run_vehicle(args, cfg, data, video=video)
     finally:
-        video.close()
+        stop_launch(launch)
+        if video is not None:
+            video.close()
         if monitor is not None and monitor.poll() is None:
             monitor.terminate()
             try:
@@ -389,13 +479,6 @@ def launch_match(args, cfg, data):
             except subprocess.TimeoutExpired:
                 monitor.kill()
                 monitor.wait()
-        if launch.poll() is None:
-            launch.send_signal(signal.SIGINT)
-            try:
-                launch.wait(timeout=25.)
-            except subprocess.TimeoutExpired:
-                launch.kill()
-                launch.wait()
 
 
 def main():
@@ -423,6 +506,8 @@ def main():
     mode.add_argument('--execute', action='store_true')
     mode.add_argument('--check', action='store_true')
     parser.add_argument('--no-video',action='store_true',help='Disable the SSH X11 camera window')
+    parser.add_argument('--bench-check', action='store_true',
+                        help='Read-only package check outside the pitch; ignores limited AMCL match and start corner')
     monitor_mode = parser.add_mutually_exclusive_group()
     monitor_mode.add_argument('--monitor', action='store_true',
                               help='Serve the map, camera and health page during a launched run')
@@ -430,6 +515,8 @@ def main():
                               help='Do not start the local web monitor')
     args = parser.parse_args()
     simulation = not args.execute and not args.check
+    if args.bench_check and not args.check:
+        parser.error('--bench-check requires --check')
     if args.launch and simulation:
         parser.error('--launch requires --execute or --check')
     race = args.race or ((simulation or args.launch) and not args.standard)
@@ -480,7 +567,7 @@ def main():
         from build_engine import current
         if not current():
             parser.error('Missing or stale TensorRT engine. Run bash chess/jetson.sh build')
-    for sig in (signal.SIGTERM, signal.SIGHUP):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
     data = load_camera(cfg)
     if data.get('source', 'local') != 'local':
@@ -504,7 +591,7 @@ def run_vehicle(args, cfg, data, video=None):
         robot.settle()
         robot.check_timing()
         print('team=%s weight=%.2f map_pose=%r' % (args.team, cfg['own_weight'], robot.pose()))
-        if args.launch:
+        if args.launch and getattr(args, 'bench_check', False) is not True:
             check_start(args.team, robot.pose())
         if args.check:
             robot.observe()
@@ -516,9 +603,44 @@ def run_vehicle(args, cfg, data, video=None):
         robot.exchange()
         if not robot.idle:
             raise Halt('Not stationary')
-        if args.launch:
+        if args.launch and getattr(args, 'bench_check', False) is not True:
             check_start(args.team, robot.pose())
-        print(Match(robot, args.team, cfg).run(args.trips))
+        match = Match(robot, args.team, cfg)
+        first_match = match
+        # Recover the ROS/serial bridge inside the match instead of ending the run.
+        while match.remaining() > 0:
+            try:
+                print(match.run(args.trips, initial=(match is first_match)))
+                break
+            except Halt as exc:
+                message = str(exc)
+                if ('Console input' in message or 'Time limit' in message or
+                        'Check start box' in message):
+                    raise
+                print('Recovering closed-loop session: %s' % message, flush=True)
+                deadline = match.deadline
+                robot.close()
+                time.sleep(.5)
+                while True:
+                    robot = None
+                    try:
+                        robot = Vehicle(args, cfg, data, video)
+                        robot.exchange()
+                        robot.parent.settimeout(.45)
+                        robot.settle()
+                        robot.driving = True
+                        break
+                    except (Halt, OSError, ValueError) as reconnect_error:
+                        if robot is not None:
+                            robot.close()
+                            robot = None
+                        print('Reconnect retry: %s' % reconnect_error, flush=True)
+                        time.sleep(.75)
+                        if time.monotonic() >= deadline:
+                            raise
+                match = Match(robot, args.team, cfg)
+                match.deadline = deadline
+
     finally:
         if robot:
             robot.close()

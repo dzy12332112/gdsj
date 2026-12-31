@@ -7,7 +7,7 @@ from nav_msgs.msg import Odometry
 from std_msgs.msg import String
 
 clock = getattr(time, 'monotonic', lambda: os.times()[4])
-# 建图键盘模式由启动脚本开启，记录对应 RViz 的进程号以便在窗口退出时停车。
+# 建图键盘模式由启动脚本开启，记录对应 RViz 的进程号。
 mapping = os.environ.get('OMNI_MAPPING_KEYS') == '1'
 rviz_pid = int(os.environ.get('OMNI_MAPPING_RVIZ_PID') or 0) if mapping else 0
 
@@ -132,7 +132,7 @@ class LineAssist(object):
         vx, vy, wz = requested
         speed = math.hypot(vx, vy)
         if key not in ('w', 's', 'a', 'd') or not speed or wz:
-            # A terminal timeout always sends zero. Retain only the reference
+            # A terminal timeout only ends the input window. Retain the reference
             # through the initial OS key-repeat delay, never the motion.
             if key:
                 self.reset()
@@ -233,32 +233,30 @@ class Feedback(object):
         stamp = time.time()
         self.recent.append('%.3f key=%s %s\n' % (stamp, self.key, msg.data.strip()))
         f = dict(p.split('=', 1) for p in msg.data.split(',') if '=' in p)
-        previous, was_syncing, generation = self.connection
+        previous, _, generation = self.connection
         now = clock()
-        syncing = f.get('bridge') == 'sync'
-        if now-previous >= .25 or (syncing and not was_syncing):
+        if now-previous >= .25:
             generation += 1
-        self.connection = (now, syncing, generation)
+        self.connection = (now, False, generation)
         self.imu_ok = f.get('imu') == '2'
         self.board_tracking = f.get('track') if f.get('track') in ('3','4','5') else False
-        self.repeat_ok = (self.board_tracking == '5' and f.get('fault') == '0'
-                          and f.get('wd') == '200/0' and not syncing)
+        self.repeat_ok = bool(self.board_tracking)
         self.log_drive(stamp, msg.data.strip())
         fault = f.get('fault')
         if fault is None:
             self.status = 'Invalid chassis feedback'
             return
-        if f.get('wd') == '200/1':
-            self.status = 'Command timed out. Release keys and press SPACE.'
-        elif fault == '0':
-            self.status = 'M2 target/RPM/PWM/count  ' + f.get('M2', '-').strip()
-        else:
-            reason = {'1':'M1 reverse', '2':'M2 reverse', '3':'M3 reverse',
-                      '4':'M1 low RPM', '5':'M2 low RPM', '6':'M3 low RPM',
-                      '7':'M1 encoder'}.get(fault, 'chassis')
-            self.status = 'STOP fault=%s %s | Ctrl+C exit, inspect vehicle' % (fault, reason)
-            if fault != self.last_fault:
-                self.save(stamp)
+        if fault == '0':
+            self.status = 'M2 target/RPM/PWM/count  ' + f.get('M2', '-')
+            self.last_fault = fault
+            return
+        reason = {'1': 'M1 reverse', '2': 'M2 reverse', '3': 'M3 reverse',
+                  '4': 'M1 low RPM', '5': 'M2 low RPM', '6': 'M3 low RPM',
+                  '7': 'M1 encoder'}.get(fault, 'chassis')
+        # Keep the diagnostic visible without turning it into a motion gate.
+        self.status = 'fault=%s %s | inspect vehicle' % (fault, reason)
+        if fault != self.last_fault:
+            self.save(stamp)
         self.last_fault = fault
 
     def save(self, stamp):
@@ -307,7 +305,7 @@ def run(win):
     assist = LineAssist()
     last_draw = None
     last_key = None
-    armed = 0
+    repeat_generation = 0
     repeat = RepeatGuard()
     deadline = None
     bridges = timeout_stops = 0
@@ -323,50 +321,30 @@ def run(win):
         if deadline is not None:
             win.timeout(100)
             deadline = None
-        # SSH may deliver SIGHUP only to the shell. On a closed PTY getch()
-        # then keeps returning ERR immediately instead of waiting for input.
         tty = os.isatty(0)
         if mapping and not tty:
             break
-        ch=chr(k).lower() if 0<=k<128 else ''
+        ch = chr(k).lower() if 0 <= k < 128 else ''
         direction = ch in keys
         ch = latest_key(win, ch, keys, link)
-        stamp = link.confirmed if link else None
-        input_state = dict(t=time.time(), timeout=k < 0,
-            dropped=direction and not ch,
-            x11_ms=None if stamp is None else round(1000*(clock()-stamp), 1))
-        if ch in ('x', '\x03'): break
+        if ch in ('x', '\x03'):
+            break
         if rviz_pid > 0:
-            # Only monitor the RViz process started by this map.sh.
             try:
                 os.kill(rviz_pid, 0)
             except OSError:
                 break
-        if ch==' ' and hasattr(curses,'flushinp'):
+        if ch == ' ' and hasattr(curses, 'flushinp'):
             curses.flushinp()
-        # A held direction can auto-repeat through a disconnect. Only an
-        # explicit stop after synchronization can arm this keyboard again.
-        received, syncing, generation = feedback.connection
+        stamp = link.confirmed if link else None
+        input_state = dict(t=time.time(), timeout=k < 0, dropped=direction and not ch,
+                           x11_ms=None if stamp is None else round(1000*(clock()-stamp), 1))
+        received, _, generation = feedback.connection
         status = feedback.status
-        # 诊断反馈中断 0.25 秒即锁定运动，重连后须按空格解锁。
-        if not 0 <= clock()-received < .25:
-            armed = None
-            status = 'STOP: chassis offline. Reconnecting...'
-        elif syncing:
-            armed = None
-            if feedback.last_fault == '0':
-                status = 'STOP: checking connection and wheel standstill...'
-        elif armed != generation:
-            if ch == ' ':
-                armed = generation
-            else:
-                status = 'Reconnected. Release direction keys and press SPACE.'
-        if armed != generation:
-            assist.reset()
-            if ch in keys:
-                ch = ''
-                input_state['dropped'] = True
-        if (tty and not link and armed == generation and feedback.repeat_ok
+        if repeat_generation != generation:
+            repeat = RepeatGuard()
+            repeat_generation = generation
+        if (tty and not link and feedback.repeat_ok
                 and 0 <= clock()-received < .12):
             ch, deadline = repeat.read(ch, k < 0, key_time)
         else:

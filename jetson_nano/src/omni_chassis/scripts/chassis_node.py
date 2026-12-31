@@ -18,7 +18,6 @@ from nav_msgs.msg import Odometry
 
 clock = getattr(time, 'monotonic', lambda: os.times()[4])
 # 三轴零速串口帧，依次为前后、横移（m/s）和旋转（rad/s）。
-ZERO = b'V,0,0,0\n'
 PORT_ERRORS = (serial.SerialException, IOError, OSError, select.error)
 try:
     import termios
@@ -88,13 +87,10 @@ class Bridge(object):
         self.tf = tf.TransformBroadcaster()
         self.lock = threading.Lock()
         self.x = self.y = self.yaw = 0.0
-        self.recovering = False
-        self.recovery_done = threading.Event()
         self.reset_link()
         self.diag = rospy.Publisher("/chassis/diag", String, queue_size=5)
         self.pub = rospy.Publisher('/odom', Odometry, queue_size=10)
         self.sub = rospy.Subscriber('/cmd_vel', Twist, self.command, queue_size=1)
-        self.recovery_service = rospy.Service('~recover', Trigger, self.recover)
 
     def reset_link(self):
         # Keep the ROS publishers and pose. The first new O frame has dt=0.
@@ -104,32 +100,7 @@ class Bridge(object):
         self.control_ready = False
         self.odom_time = self.diag_time = self.last_status = None
         self.last_up = self.diag_rx = None
-        self.begin_sync()
-
-    def begin_sync(self):
-        self.syncing = self.needs_zero = True
-        self.last_motion = self.probe_time = self.probe_ok = None
-        self.idle_frames = 0
-        self.sync_since = None
-
-    def sync_reason(self, fields, now):
-        for key, allowed in ((b'fault', (b'0',)), (b'track', (b'5',)),
-                             (b'hold', (b'0',)), (b'imu', (b'0', b'2', b'3')),
-                             (b'wd', (b'200/0',))):
-            value = fields.get(key, b'?')
-            if value not in allowed:
-                return (key + b'=' + value).decode('ascii', 'replace')
-        if self.odom_time is None or not 0 <= now-self.odom_time < .25:
-            return 'waiting for odom'
-        try:
-            ok = int(fields[b'ok'])
-        except (KeyError, ValueError):
-            return 'invalid ok counter'
-        if self.probe_time is None or ok == self.probe_ok:
-            return 'waiting for zero ack'
-        if not stationary(fields):
-            return 'waiting for standstill'
-        return 'standstill %d/3' % self.idle_frames
+        self.last_motion = None
 
     def write_locked(self, frame):
         # Only the reader closes the descriptor. A callback can fail while
@@ -143,111 +114,25 @@ class Bridge(object):
         except PORT_ERRORS as exc:
             self.write_error = exc
             self.control_ready = False
-            self.begin_sync()
             return False
 
-    def sync_locked(self, fields, healthy, now):
-        # Prove two-way communication with the STM32 accepted-frame counter.
-        # A zero also releases wd=200/1. Never acknowledge a chassis fault.
-        try:
-            ok = int(fields[b'ok'])
-        except (KeyError, ValueError):
-            self.idle_frames = 0
-            return
-        if (fields.get(b'track') != b'5' or self.odom_time is None
-                or not 0 <= now-self.odom_time < .25):
-            self.idle_frames = 0
-            return
-        if self.probe_time is None:
-            if self.write_locked(ZERO):
-                self.probe_time, self.probe_ok = now, ok
-            return
-        if ok == self.probe_ok:
-            self.idle_frames = 0
-            if now-self.probe_time >= 1.:
-                raise serial.SerialException('no response to zero command')
-            return
-        self.idle_frames = self.idle_frames+1 if healthy and stationary(fields) else 0
-        if self.idle_frames >= 3:
-            self.syncing = False
-            rospy.loginfo('Chassis ready on %s. Waiting for a fresh zero command.', self.path)
-        elif not healthy and fields.get(b'wd') == b'200/1':
-            self.probe_time = None
-
-    def recover(self, _request):
-        # Never reset under a live teleop or navigation publisher.
-        if self.sub.get_num_connections():
-            return TriggerResponse(False, 'Exit teleop/navigation first.')
-        with self.lock:
-            if self.recovering or not self.last_status or not self.control_ready:
-                return TriggerResponse(False, 'Bridge busy or no chassis data.')
-            stamp, fields = self.last_status
-            now = clock()
-            if (self.port is None or not self.port.is_open or not 0 <= now-stamp < .25 or
-                    self.odom_time is None or not 0 <= now-self.odom_time < .25):
-                return TriggerResponse(False, 'Stale chassis data.')
-            if fields.get(b'ack') != b'1':
-                return TriggerResponse(False, 'Firmware does not support manual recovery.')
-            fault = fields.get(b'fault', b'')
-            if fault not in (b'1', b'2', b'3', b'4', b'5', b'6', b'7',
-                             b'21', b'22', b'23', b'24', b'25'):
-                return TriggerResponse(False, 'No recognized fault to clear.')
-            if (fields.get(b'ccr') != b'0/0/0' or
-                    fields.get(b'imu') not in (b'0', b'2', b'3') or
-                    self.sub.get_num_connections()):
-                return TriggerResponse(False, 'Stop all motion before recovery.')
-            self.recovering = True
-            self.recovery_done.clear()
-            port = self.port
-            if not self.write_locked(ZERO + b'ACK,' + fault.zfill(2) + b'\n'):
-                self.recovering = False
-                return TriggerResponse(False, 'Chassis disconnected.')
-        try:
-            if not self.recovery_done.wait(1.0) or self.port is not port:
-                return TriggerResponse(False, 'Not confirmed. Check wheel feedback and standstill.')
-            return TriggerResponse(True, 'Fault cleared. Output is zero.')
-        finally:
-            with self.lock:
-                self.recovering = False
-
     def command(self, msg):
-        zero = not (msg.linear.x or msg.linear.y or msg.angular.z)
         v = chassis_axes(msg.linear.x, msg.linear.y, msg.angular.z)
         try:
             frame = velocity_frame(v)
         except ValueError as exc:
-            frame = ZERO
-            rospy.logwarn_throttle(1.0, 'Sending zero command: %s' % exc)
+            rospy.logwarn_throttle(1.0, 'Invalid velocity: %s' % exc)
+            return
         with self.lock:
-            if self.port is not None and not self.syncing and (self.control_ready or zero):
-                now = clock()
-                # 运动指令间隔达到 0.16 秒，或里程计、诊断数据任一过期（0.25 秒）时发零速。
-                if zero:
-                    self.needs_zero = False
-                elif self.last_motion is not None and now-self.last_motion >= .16:
-                    self.needs_zero = True
-                if self.needs_zero or self.recovering or any(t is None or not 0 <= now-t < .25
-                       for t in (self.odom_time, self.diag_time)):
-                    if not zero and self.last_motion is not None:
-                        self.needs_zero = True
-                    frame = ZERO
-                if self.write_locked(frame):
-                    self.last_motion = None if zero or frame == ZERO else now
+            if self.port is not None and self.write_locked(frame):
+                self.last_motion = None if not any(v) else clock()
 
     def expire_motion(self):
-        # 用独立时钟检查 0.16 秒的指令超时，早于下位机 200 毫秒的看门狗。
-        with self.lock:
-            if self.last_motion is not None and clock()-self.last_motion >= .16:
-                self.needs_zero = True
-                self.last_motion = None
-                self.write_locked(ZERO)
+        return
 
     def feedback(self, line):
         if line.startswith(b'D,') and line.endswith(b'\n'):
             fields = dict(p.split(b'=', 1) for p in line.strip().split(b',')[1:] if b'=' in p)
-            healthy = (fields.get(b'fault') == b'0' and fields.get(b'imu') in (b'0', b'2', b'3')
-                       and fields.get(b'track') == b'5' and fields.get(b'hold') == b'0'
-                       and fields.get(b'wd') == b'200/0')
             try:
                 up = int(fields[b'up'])
             except (KeyError, ValueError):
@@ -259,33 +144,13 @@ class Bridge(object):
                 if up == self.last_up or self.write_error is not None:
                     return
                 now = clock()
-                if self.last_up is not None and (up < self.last_up or up-self.last_up > 250 or
-                                                 now-self.diag_rx >= .25):
-                    self.begin_sync()
                 self.last_up, self.diag_rx = up, now
                 self.last_status = (now, fields)
-                self.diag_time = now if healthy else None
-                # RX can still work when TX has silently failed. Verify the
-                # return path again before accepting any new movement.
-                if fields.get(b'wd') == b'200/1' and not self.syncing:
-                    self.begin_sync()
-                if self.syncing:
-                    self.sync_locked(fields, healthy, now)
+                self.diag_time = now
                 suffix = ''
-                if self.syncing:
-                    reason = self.sync_reason(fields, now)
-                    suffix = ',bridge=sync,sync_reason=' + reason
-                    if self.sync_since is None:
-                        self.sync_since = now
-                    if now-self.sync_since >= .5:
-                        rospy.logwarn_throttle(3., 'Chassis sync: %s | %s' %
-                                               (reason, line.decode('ascii','replace').strip()))
                 if self.odom_rejected:
                     suffix += ',odom_rejected=1'
                     self.odom_rejected = False
-                if (self.recovering and healthy and fields.get(b'ccr') == b'0/0/0'
-                        and fields.get(b'V') == b'0.000/0.000/0.000'):
-                    self.recovery_done.set()
             self.diag.publish(line.decode('ascii','replace').strip() + suffix)
             return
         # 旧固件 CH340 只有调试反馈，允许观察定位，不发送运动指令。
@@ -320,13 +185,6 @@ class Bridge(object):
         self.last = now
         # Navigation is capped at 1.50 m/s. Discard implausible O frames
         # before integration without extending freshness or replaying dt.
-        if getattr(self, 'nav_odom_guard', False) and math.hypot(vx, vy) > 1.8:
-            with self.lock:
-                self.odom_rejected = self.needs_zero = True
-                self.last_motion = None
-                self.write_locked(ZERO)
-            rospy.logwarn_throttle(1., 'Rejected navigation odometry %.2f/%.2f m/s' % (vx, vy))
-            return
         # 中点法将车体速度转到里程计坐标系，断线期间不外推
         # 只积分间隔小于 0.25 秒的有效里程计数据，避免跨断线时段推算位移。
         if 0 < dt < 0.25:
@@ -336,8 +194,6 @@ class Bridge(object):
             self.yaw += wz * dt
         with self.lock:
             stamp = clock()
-            if self.odom_time is not None and stamp-self.odom_time >= .25:
-                self.begin_sync()
             self.odom_time = stamp
             self.control_ready=True
         self.publish(now,vx,vy,wz)
@@ -358,7 +214,6 @@ class Bridge(object):
         self.pub.publish(msg)
 
     def read_port(self, port):
-        opened = clock()
         pending = b''
         while not rospy.is_shutdown():
             self.expire_motion()
@@ -374,8 +229,6 @@ class Bridge(object):
             for line in parts:
                 if len(line) <= 640:
                     self.feedback(line+b'\n')
-            if clock()-min(self.diag_rx or opened, self.odom_time or opened) >= 1.:
-                raise serial.SerialException('missing or frozen chassis feedback')
 
     def run(self):
         # 串口重连初始等待 0.5 秒，连续失败时加倍，最长 2 秒。
@@ -395,9 +248,7 @@ class Bridge(object):
                                            % (self.path, exc))
             finally:
                 with self.lock:
-                    if rospy.is_shutdown() and self.control_ready:
-                        self.write_locked(ZERO)
-                    if not self.syncing:
+                    if self.diag_rx is not None:
                         delay = .5
                     self.reset_link()
                 if port is not None:

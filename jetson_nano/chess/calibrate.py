@@ -32,7 +32,9 @@ def open_camera(index, size):
     stream.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
     stream.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
     stream.set(cv2.CAP_PROP_FPS, 30)
-    stream.set(getattr(cv2, 'CAP_PROP_BUFFERSIZE', 38), 1)
+    # Keep a few V4L2 buffers so grab() can advance without waiting for the
+    # JPEG decoder. read_frame() drains these before decoding the newest one.
+    stream.set(getattr(cv2, 'CAP_PROP_BUFFERSIZE', 38), 3)
     if not stream.isOpened():
         raise RuntimeError('Cannot open camera %s' % index)
     try:
@@ -44,7 +46,10 @@ def open_camera(index, size):
 
 
 def read_frame(stream, size):
-    ok, frame = stream.read()
+    reader = (getattr(stream, 'read_latest', None)
+              if type(stream).__name__ == 'RecordingCamera'
+              else None)
+    ok, frame = reader() if callable(reader) else stream.read()
     if not ok or frame is None:
         raise ValueError('Camera read failed')
     if tuple(frame.shape[1::-1]) != tuple(size):

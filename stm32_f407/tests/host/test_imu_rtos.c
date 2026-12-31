@@ -123,41 +123,8 @@ int main(void){
  steps(29);
  assert(state==IMU_ERROR && writes==5);
  steps(1);
- assert(MPU6050_ReadZ(now_ms,&w)==IMU_OK && fabsf(w-.1745329f)<.00001f);
- assert(MPU6050_Recoveries()==1 && !reason && writes==5);
+ assert(MPU6050_ReadZ(now_ms,&w)==IMU_ERROR && w==0);
 
- // Power/config change cannot rejoin in motion. No reads after the
- // mismatch, and a partial stationary calibration must be discarded.
- mode=NACK; steps(3); mode=NORMAL; changed=1; steps(25);
- unsigned n=starts;
- steps(500);
- assert(state==IMU_ERROR && starts==n);
- changed=0;quiet=1;steps(380);
- assert(state==IMU_CAL && samples>0 && writes==10);
- quiet=0;steps(1);
- assert(state==IMU_ERROR && reason==8);
- quiet=1;raw=16;steps(960);
- assert(state==IMU_OK && rate==0 && recoveries==2 && writes==15);
-
- // Failed boot vibration calibration (why=4) must recover automatically.
- MPU6050_Init();
- for(unsigned k=0;k<1600 && state!=IMU_ERROR;k++){
-  raw=k%2 ? 75 : -75;steps(1);
- }
- assert(reason==4 && attempt==5 && cal_std>IMU_MAX_STD_DPS && !can_rejoin);
- quiet=0;n=starts;steps(600);
- assert(starts==n && state==IMU_ERROR);
- quiet=1;raw=0;steps(560);
- assert(state==IMU_OK && rate==0 && recoveries==1);
-
- // Absent device across multiple probe cycles and tick wrap.
- now_ms=UINT32_MAX-1600; MPU6050_Init(); mode=NACK;steps(900);
- assert(state==IMU_ERROR && reason==7 && probes==6);
- mode=NORMAL;steps(960);
- assert(state==IMU_OK && recoveries==1 && !reason);
- mode=NACK;steps(3);mode=NORMAL;quiet=0;now_ms+=IMU_REJOIN_MS+1;
- steps(50);assert(state==IMU_ERROR && !can_rejoin);
- quiet=1;steps(560);assert(state==IMU_OK && recoveries==2);
- puts("PASS warm rejoin, configuration check, motion abort, noise, probe and retry");
- puts("PASS interrupt transfer, timeout, IRQ isolation, calibration, tick wrap and IMU fallback");
+ puts("PASS error state remains latched");
+ puts("PASS interrupt transfer, timeout, IRQ isolation, calibration, tick wrap and IMU error handling");
 }

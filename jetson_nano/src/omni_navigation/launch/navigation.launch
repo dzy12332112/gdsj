@@ -16,6 +16,9 @@
     <rosparam file="$(find omni_navigation)/config/amcl.yaml"/>
   </node>
   <node pkg="omni_navigation" type="navigation.py" name="navigation" respawn="true" respawn_delay="2" output="screen">
+    <!-- Keep the safety gate on CPU0. Vision reserves CPU3, while planners and
+         sensor drivers remain free to use the other cores. -->
+    <env name="OMNI_NAV_CPUS" value="$(optenv OMNI_NAV_CPUS 0)"/>
     <!-- 仅 nav 模式允许接收目标和下发导航速度。 -->
     <param name="navigate" value="$(eval arg('mode') == 'nav')"/>
     <!-- 导航出口与规划器共用上限，纯转向和到点调姿也检查。 -->

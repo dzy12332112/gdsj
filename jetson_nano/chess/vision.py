@@ -3,6 +3,7 @@ import argparse
 import ctypes
 from ctypes.util import find_library
 from itertools import combinations
+import os
 from pathlib import Path
 import sys
 import threading
@@ -16,6 +17,32 @@ from calibrate import open_camera, read_frame
 from geometry import Camera, ROOT, load_camera, settings
 from servo import Halt
 from strategy import Piece, dist, to_map
+
+
+def set_cpu_affinity(variable='OMNI_INFER_CPUS'):
+    """Optionally reserve selected Linux CPUs for one vision process.
+
+    The Jetson launcher supplies this only for the live inference worker and
+    benchmark. Leaving the variable unset keeps desktop and test behavior
+    unchanged. Invalid or unavailable CPU lists are ignored safely.
+    """
+    setter = getattr(os, 'sched_setaffinity', None)
+    getter = getattr(os, 'sched_getaffinity', None)
+    if setter is None or getter is None:
+        return False
+    value = os.environ.get(variable, '').strip()
+    if not value:
+        return False
+    try:
+        wanted = {int(item.strip()) for item in value.split(',') if item.strip()}
+        allowed = getter(0)
+        selected = wanted & allowed
+        if not selected:
+            return False
+        setter(0, selected)
+        return True
+    except (TypeError, ValueError, OSError):
+        return False
 
 
 class Cuda:

@@ -42,5 +42,4 @@ guangdiansheji\chassis.o: ../Core/Inc/motor.h
 guangdiansheji\chassis.o: ../Core/Inc/mpu6050.h
 guangdiansheji\chassis.o: ../Core/Inc/encoder.h
 guangdiansheji\chassis.o: ../Core/Inc/pid.h
-guangdiansheji\chassis.o: ../Core/Inc/stop_feedback.h
 guangdiansheji\chassis.o: C:\Users\30418\AppData\Local\Keil_v5\ARM\ARMCC\Bin\..\include\math.h

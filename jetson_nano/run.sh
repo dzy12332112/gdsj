@@ -15,7 +15,15 @@ if [[ $1 == diag ]]; then
 fi
 # 第一个参数选择工作模式，默认建图。BASE_PORT 接底盘，LASER_PORT 接雷达。
 mode=${1:-mapping}
-export BASE_PORT=${BASE_PORT:-/dev/ttyUSB0} LASER_PORT=${LASER_PORT:-/dev/ttyACM0}
+# Prefer the udev names installed for this vehicle. Fall back to the kernel
+# names for a fresh image or a temporarily missing udev link.
+if [[ -z ${BASE_PORT:-} ]]; then
+  if [[ -e /dev/stm32 ]]; then BASE_PORT=/dev/stm32; else BASE_PORT=/dev/ttyUSB0; fi
+fi
+if [[ -z ${LASER_PORT:-} ]]; then
+  if [[ -e /dev/ydlidar ]]; then LASER_PORT=/dev/ydlidar; else LASER_PORT=/dev/ttyACM0; fi
+fi
+export BASE_PORT LASER_PORT
 # MAP 指定地图路径。ROS_DISTRO 选择 ROS 版本，默认 Melodic。
 map=${MAP:-$nav/maps/site.yaml}
 d=${ROS_DISTRO:-melodic}

@@ -49,5 +49,5 @@ int main(void){
  busy=1;
  until(6700);
  assert(Battery_OledBusy()==4 && probes==2);
- puts("PASS busy OLED, ADC continuity, address fallback and complete display frame");
+ puts("PASS busy OLED, ADC continuity, address selection and complete display frame");
 }

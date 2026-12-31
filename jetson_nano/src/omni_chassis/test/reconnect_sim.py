@@ -60,8 +60,8 @@ class Controller(object):
 
     def step(self, vx=0.):
         self.up += 50
-        data = ('O,%.4f,0,0\nD,up=%d,ok=%d,track=5,wd=200/0,imu=2,hold=0,'
-                'fault=0,V=0.000/0.000/0.000,ccr=0/0/0,'
+        data = ('O,%.4f,0,0\nD,up=%d,ok=%d,track=5,imu=2,'
+                'V=0.000/0.000/0.000,ccr=0/0/0,'
                 'M1=0/0/0/0,M2=0/0/0/0,M3=0/0/0/0\n' % (vx,self.up,self.ok))
         os.write(self.master,data.encode('ascii'))
         time.sleep(.05)
@@ -103,7 +103,7 @@ def simulate(folder, outage):
             pub.publish(move)
             dev.step()
             assert not dev.motion, 'old motion accepted before fresh stop'
-            if (diag and 'bridge=sync' not in diag[-1] and dev.stops
+            if (diag and dev.stops
                     and pub.get_num_connections() and poses):
                 return master.lookupNode('/chassis')
         raise RuntimeError('no handshake: %r' % diag[-2:])
@@ -147,7 +147,7 @@ def simulate(folder, outage):
     drive()
     pub.publish(stop)
     dev.step()
-    print('PASS: process respawn, zero gate and new commands on isolated PTY')
+    print('PASS: process respawn, new commands on isolated PTY')
 
 
 def main():

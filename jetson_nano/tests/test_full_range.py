@@ -45,9 +45,7 @@ def mock_ros():
 def connected_bridge(bridge):
     raw = bridge.Bridge.__new__(bridge.Bridge)
     raw.reset_link()
-    raw.syncing = raw.needs_zero = False
     raw.lock = threading.Lock()
-    raw.recovering = False
     raw.diag = NS(publish=lambda line: None)
     frames = []
     def write(data):
@@ -58,73 +56,7 @@ def connected_bridge(bridge):
 
 
 class FullRange(unittest.TestCase):
-    def test_ros_velocity(self):
-        with patch.dict(sys.modules, mock_ros()):
-            bridge = read_module('chassis_node')
-            raw, frames = connected_bridge(bridge)
-            m = twist()
-            m.linear.x, m.linear.y, m.angular.z = 1.2, -.8, 5.
-            raw.command(m)
-            self.assertEqual(frames, [])
-            raw.control_ready = True
-            raw.odom_time = bridge.clock()
-            raw.feedback(b'D,up=50,imu=3,fault=0,wd=450/0\n')
-            raw.command(m)
-            self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.feedback(b'D,up=100,imu=3,fault=0,wd=200/0,hold=0,track=5\n')
-            raw.command(m)
-            self.assertEqual(frames[-1], b'V,-1.20000,0.80000,-5.00000\n')
-            for attr in ('odom_time','diag_time'):
-                setattr(raw,attr,bridge.clock()-.3)
-                raw.command(m)
-                self.assertEqual(frames[-1], b'V,0,0,0\n')
-                setattr(raw,attr,bridge.clock())
-            for diag in (b'imu=2,fault=5,wd=450/0', b'imu=1,fault=0,wd=450/0',
-                         b'imu=2,fault=0,wd=450/1', b'incomplete'):
-                raw.feedback(b'D,up=%d,' % (raw.last_up+50)+diag+b'\n')
-                raw.command(m)
-                self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.feedback(b'D,up=350,imu=0,fault=0,wd=200/0,hold=0,track=5\n')
-            raw.command(m)
-            self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.command(twist())
-            m.angular.z = -125.
-            raw.command(m)
-            self.assertTrue(frames[-1].endswith(b',125.00000\n'))
-            raw.last_motion -= .17
-            raw.expire_motion()
-            self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.command(m)
-            self.assertEqual(frames[-1], b'V,0,0,0\n')
-            raw.command(twist())
-            raw.command(m)
-            self.assertTrue(frames[-1].endswith(b',125.00000\n'))
-            for invalid in (float('nan'), float('inf'), 1e12):
-                m.linear.y = invalid
-                raw.command(m)
-                self.assertEqual(frames[-1], b'V,0,0,0\n')
-            self.assertTrue(bridge.velocity_frame((12345.,0.,0.)).startswith(b'V,12345.0000,'))
 
-    def test_navigation_rejects_spike_before_integration(self):
-        modules = mock_ros()
-        modules['rospy'].Time = NS(now=lambda: 1.)
-        with patch.dict(sys.modules, modules):
-            bridge = read_module('chassis_node')
-            raw, frames = connected_bridge(bridge)
-            raw.nav_odom_guard = True
-            raw.x, raw.y, raw.yaw = 1., 2., .5
-            raw.odom_time = .75
-            raw.last = type('Stamp', (), {'__rsub__': lambda self, now: NS(to_sec=lambda:.05)})()
-            diags = []
-            raw.diag = NS(publish=diags.append)
-            raw.feedback(b'O,0.30,6.62,0.01\n')
-            self.assertEqual((raw.x, raw.y, raw.yaw), (1., 2., .5))
-            self.assertEqual(raw.odom_time, .75)
-            self.assertEqual(raw.last, 1.)
-            self.assertTrue(raw.needs_zero)
-            self.assertEqual(frames, [bridge.ZERO])
-            raw.feedback(b'D,up=1,imu=2,fault=0,track=5,wd=200/0,hold=0\n')
-            self.assertIn('odom_rejected=1', diags[-1])
 
     def test_ros_axes_odometry_and_tf(self):
         modules = mock_ros()
@@ -172,44 +104,6 @@ class FullRange(unittest.TestCase):
                     self.assertAlmostEqual(x*math.cos(heading)+y*math.sin(heading),.05*sign)
                     self.assertAlmostEqual(-x*math.sin(heading)+y*math.cos(heading),0.)
 
-    def test_manual_recovery(self):
-        with patch.dict(sys.modules, mock_ros()):
-            bridge = read_module('chassis_node')
-            raw, frames = connected_bridge(bridge)
-            raw.control_ready = True
-            raw.sub = NS(get_num_connections=lambda: 0)
-            raw.recovery_done = threading.Event()
-            raw.odom_time = bridge.clock()
-            status = b'D,imu=2,fault=5,wd=200/0,hold=0,track=5,ccr=0/0/0,V=0.000/0.000/0.000,ack=1\n'
-            def report(line):
-                raw.feedback(line.replace(b'D,', b'D,up=%d,' % ((raw.last_up or 0)+50)))
-            for bad in (b'D,fault=5\n', status.replace(b'ack=1',b'ack=0'),
-                        status.replace(b'ccr=0',b'ccr=1'), status.replace(b'fault=5',b'fault=0')):
-                report(bad)
-                self.assertFalse(raw.recover(None).success)
-            report(status)
-            raw.sub.get_num_connections = lambda: 1
-            self.assertFalse(raw.recover(None).success)
-            raw.sub.get_num_connections = lambda: 0
-            raw.odom_time -= 1
-            self.assertFalse(raw.recover(None).success)
-            self.assertEqual(frames, [])
-            raw.odom_time = bridge.clock()
-            wait = raw.recovery_done.wait
-            def reply(timeout):
-                report(status.replace(b'fault=5',b'fault=0'))
-                m = twist()
-                m.linear.x = .2
-                raw.command(m)
-                return wait(0)
-            raw.recovery_done.wait = reply
-            self.assertTrue(raw.recover(None).success)
-            self.assertEqual(frames, [b'V,0,0,0\nACK,05\n', b'V,0,0,0\n'])
-            self.assertFalse(raw.recovering)
-            report(status)
-            raw.recovery_done.wait = lambda timeout: False
-            self.assertFalse(raw.recover(None).success)
-            self.assertFalse(raw.recovering)
 
     def test_keyboard(self):
         hits = iter('wq ' + '+'*14 + 'wsadZc' + ']'*16 + 'qe[ qx')

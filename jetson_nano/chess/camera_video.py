@@ -152,7 +152,8 @@ class Display:
 
 def main(team, camera, raw=False):
     from geometry import ROOT, settings
-    from vision import Video, backend
+    from vision import Video, backend, set_cpu_affinity
+    set_cpu_affinity()
     cfg = settings()
     forward = None if raw else backend(ROOT/'chess.engine')
     stream = Video(camera, cfg['image_size'], pipeline=not raw)

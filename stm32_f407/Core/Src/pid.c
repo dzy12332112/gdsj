@@ -27,8 +27,8 @@ static float limit(float x,float lo,float hi){
 // Interpolate two monotone curves. Restrict the correction to the fitted
 // range and keep the existing feedback cutbacks outside it.
 static float ground_feed(unsigned k,int profile,float goal,float measured,
-                         float mean,float kp,float fallback,float lead){
- if(profile!=1 && profile!=2) return fallback;
+                         float mean,float kp,float base,float lead){
+ if(profile!=1 && profile!=2) return base;
  for(unsigned j=1;j<sizeof ground_points/sizeof ground_points[0];j++){
   const GroundPoint *a=&ground_points[j-1], *b=&ground_points[j];
   if(a->index!=k || b->index!=k || a->profile!=(unsigned)profile ||
@@ -40,9 +40,9 @@ static float ground_feed(unsigned k,int profile,float goal,float measured,
   float launch=a->launch+t*(b->launch-a->launch)-kp*goal;
   float rolling=a->rolling+t*(b->rolling-a->rolling);
   if(measured<0.f || mean<0.f) lead=0.f;
-  return progress*rolling+(1.f-progress)*(lead*launch+(1.f-lead)*fallback);
+  return progress*rolling+(1.f-progress)*(lead*launch+(1.f-lead)*base);
  }
- return fallback;
+ return base;
 }
 
 // Extra duty is separate from the PI state. It cannot increase the stored
@@ -248,10 +248,10 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
  // Keep the initial probe. If underspeed persists after the light-load
  // correction, unwind negative PI slowly without adding positive bias.
  if(follow>0.f && s->age_ms==0.f && raw>.30f*goal) s->rolling_start=1;
- int recovering=s->rolling_start && s->probe_cut && follow>0.f &&
+ int adjusting=s->rolling_start && s->probe_cut && follow>0.f &&
    s->age_ms>=30.f && s->age_ms<180.f && raw>0.f &&
    fmaxf(raw,fmaxf(measured,sign*last))<.80f*goal;
- if(recovering && s->integral<0.f)
+ if(adjusting && s->integral<0.f)
   s->integral=fminf(0.f,s->integral+follow*.0007f*ms);
  // Release the soft start early under load. Do not exceed the original duty.
  if(follow>0.f && s->age_ms>=20.f && s->age_ms<=40.f && !s->quick &&
@@ -261,7 +261,7 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
  if(follow>0.f && !s->loaded_start && s->age_ms<=40.f &&
     raw>.30f*goal && sign*last>.05f*goal)
   s->quick=1;
- if(s->quick && !recovering && s->age_ms<=80.f && raw>.35f*goal)
+ if(s->quick && !adjusting && s->age_ms<=80.f && raw>.35f*goal)
   launch_limit=fminf(launch_limit,.065f);
  // Only M2 reverse in the longitudinal/diagonal mode. Taper back to
  // the existing law for tiny heading corrections and above the test band.
@@ -345,7 +345,7 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
   }
  }else if(i==1) m2.load_ff=0.f;
  // M3 rolling samples already include the old approach trim. Only trim
- // the fallback estimate, avoiding a second reduction of measured duty.
+ // the estimated value, avoiding a second reduction of measured duty.
  float m3_mix=i==2 && profile==1 && target>0.f ?
    limit((goal-55.f)/10.f,0,1)*limit((115.f-goal)/20.f,0,1) : 0.f;
  if(m3_mix>0.f){
@@ -422,7 +422,7 @@ float PID_StepBalanced(unsigned i,float target,float rpm,int moving,int profile,
  float base=ff+kp*err-gains[i][2]*sign*(s->rpm-last)/dt;
  // Only a quick response during the low-duty probe qualifies. Transfer
  // to a lower feedforward via the PI state so the cap can expire smoothly.
- if(follow>0.f && s->quick && !recovering && s->age_ms<=90.f && raw>.75f*goal &&
+ if(follow>0.f && s->quick && !adjusting && s->age_ms<=90.f && raw>.75f*goal &&
     sign*last>.20f*goal){
   float light=.025f+.0003f*goal;
   float cut=follow*fmaxf(0.f,ff+s->integral-light);

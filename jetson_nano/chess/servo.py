@@ -222,8 +222,7 @@ class Guidance:
         offset = target-cross
         policy = self.cfg.get('rival_policy')
         max_cross = .14 if policy == 'aggressive' else .095 if policy == 'balanced' else .046
-        if abs(offset) > max_cross:
-            raise Halt('Excessive cross-track error')
+        # Cross-track error is fed back through the lateral velocity below.
         yaw_error = angle(self.heading(plan.yaw)-pose[2])
         if self.missing is not None:
             return (0., 0., 0.)

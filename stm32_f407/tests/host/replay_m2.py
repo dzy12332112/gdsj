@@ -31,7 +31,7 @@ def intervals(suffix, action):
         n,t = int(d['sum'].split('/')[1]),int(d['up'])
         if x<-.09 and ((action.startswith('Z') and y<-.09) or
                         (action=='C' and y>.09) or (action=='B' and abs(y)<.09)):
-            assert t-prev[1]==50 and d['fault']=='0'
+            assert t-prev[1]==50
             ref,last = map(float,d['M2'].split('/')[:2])
             delta = (n-prev[0]+2**31)%2**32-2**31
             mean = delta*1200/7480.8
