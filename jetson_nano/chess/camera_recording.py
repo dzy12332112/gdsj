@@ -75,8 +75,9 @@ def encode(source, folder, width, height):
     session = time.strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:12]
     print('Recording:', folder/session, flush=True)
     length = width*height*3
-    writer = None
-    part = 0
+    writer = path = None
+    part = count = 0
+    start = 0.
     try:
         while True:
             data = source.read(length)

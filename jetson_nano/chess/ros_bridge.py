@@ -18,8 +18,8 @@ now = getattr(time, 'monotonic', lambda: os.times()[4])
 
 # AMCL-only startup has no move_base planner to generate a recovery command.
 # A short, bounded crawl lets the laser see a different slice of the perimeter
-# when the seeded pose is still weakly matched.  The chassis watchdog still
-# requires repeated commands, so the burst is republished at 25 Hz.
+# when the seeded pose is still weakly matched. Only an explicit active
+# session can send these bursts. A read-only check waits at the initial pose.
 ALIGN_EXPLORE_SPEED = .30
 ALIGN_EXPLORE_TIME = 1.0
 ALIGN_EXPLORE_PERIOD = .04
@@ -257,30 +257,32 @@ class Bridge(object):
             channel.send(json.dumps([pose, idle, self.base_age, self.rival], allow_nan=False).encode('ascii'))
 
 
-def initialize_pitch(x, y, yaw):
+def initialize_pitch(x, y, yaw, active=False):
     import rospy
     from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
     from std_msgs.msg import String
 
     rospy.init_node('pitch_start', anonymous=True)
     pub = rospy.Publisher('/initialpose', PoseWithCovarianceStamped, queue_size=1)
-    cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1, tcp_nodelay=True)
+    cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1, tcp_nodelay=True) if active else None
     sent = False
     previous = None
     explore_started = None
 
     def zero():
-        cmd_pub.publish(Twist())
+        if cmd_pub is not None:
+            cmd_pub.publish(Twist())
 
     def crawl():
-        # Keep each individual burst below the MCU command watchdog timeout.
         command = Twist()
         command.linear.x = ALIGN_EXPLORE_SPEED
         end = now() + .16
-        while not rospy.is_shutdown() and now() < end:
-            cmd_pub.publish(command)
-            time.sleep(ALIGN_EXPLORE_PERIOD)
-        zero()
+        try:
+            while not rospy.is_shutdown() and now() < end:
+                cmd_pub.publish(command)
+                time.sleep(ALIGN_EXPLORE_PERIOD)
+        finally:
+            zero()
 
     while not rospy.is_shutdown():
         status = rospy.wait_for_message('/navigation/status', String, timeout=15.).data
@@ -308,7 +310,7 @@ def initialize_pitch(x, y, yaw):
             except RuntimeError:
                 continue
             return
-        elif sent and status.startswith('amcl | check laser/map alignment'):
+        elif active and status.startswith('amcl | check laser/map alignment'):
             # Only move while the sensor stream itself is healthy.  An
             # invalid/stale scan is a hard stop, never a reason to crawl.
             if explore_started is None:
@@ -325,8 +327,9 @@ def initialize_pitch(x, y, yaw):
 
 
 def main():
-    if sys.argv[1] == '--seed':
-        return initialize_pitch(*map(float, sys.argv[2:]))
+    if sys.argv[1] in ('--seed', '--seed-active'):
+        x, y, yaw = map(float, sys.argv[2:])
+        return initialize_pitch(x, y, yaw, active=sys.argv[1] == '--seed-active')
     channel = socket.fromfd(int(sys.argv[1]), socket.AF_UNIX, getattr(socket, 'SOCK_SEQPACKET', 5))
     bridge = None
     try:

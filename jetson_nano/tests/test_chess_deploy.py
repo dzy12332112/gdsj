@@ -1,4 +1,5 @@
 """Deployment regressions without a camera, ROS master or CUDA device."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,28 @@ from vision import Engine
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_startup_identifies_missing_confirmation_or_terminal(self):
+        import io
+        from play import main
+        for top, race, tty, expected in (
+                (False, True, True, 'settings.json: measured.'),
+                (True, False, True, 'settings.json: race.measured.'),
+                (False, False, True, 'settings.json: measured, race.measured.'),
+                (True, True, False, 'interactive terminal')):
+            raw = json.loads((ROOT/'settings.json').read_text(encoding='utf8'))
+            raw['measured'], raw['race']['measured'] = top, race
+            err = io.StringIO()
+            with patch('sys.argv', ['play.py', 'white', '--execute', '--launch', '--race']), \
+                    patch('geometry.load', return_value=raw), patch('play.load', return_value=raw), \
+                    patch('sys.stdin') as term, patch('sys.stderr', err), patch('sys.stdout'), \
+                    patch('play.launch_match') as launch:
+                term.isatty.return_value = tty
+                with self.assertRaises(SystemExit) as exc:
+                    main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn(expected, err.getvalue())
+                launch.assert_not_called()
+
     def test_one_terminal_start(self):
         from play import run_vehicle, check_start
         from strategy import start_pose
@@ -51,17 +74,33 @@ class DeploymentTests(unittest.TestCase):
         import os
         from play import launch_match
         import subprocess
-        with patch.dict(os.environ), patch('play.subprocess.Popen') as popen, \
+        with patch.dict(os.environ), patch('play.Inference') as camera, \
+                patch('play.os.killpg', create=True, side_effect=OSError), \
+                patch('play.subprocess.Popen') as popen, \
                 patch('play.socket.create_connection'), patch('play.subprocess.run') as seed, \
                 patch('play.run_vehicle') as run:
             launch = popen.return_value
             launch.poll.return_value = None
             seed.side_effect = subprocess.TimeoutExpired('seed', 60)
             with self.assertRaises(subprocess.TimeoutExpired):
-                launch_match(Mock(team='red'), settings(True), {})
+                launch_match(Mock(team='red', execute=False), settings(True), {})
             run.assert_not_called()
+            seed.assert_called_once()
+            self.assertIn('--seed', seed.call_args[0][0])
+            camera.return_value.close.assert_called_once_with()
             launch.send_signal.assert_called_once()
             launch.wait.assert_called_once()
+
+    def test_interrupt_does_not_reconnect(self):
+        from play import run_vehicle, interrupt
+        with patch('play.Vehicle') as vehicle, patch('play.Match') as game:
+            vehicle.return_value.idle = True
+            game.return_value.remaining.return_value = 120.
+            game.return_value.run.side_effect = lambda *a, **kw: interrupt(2, None)
+            with self.assertRaises(KeyboardInterrupt):
+                run_vehicle(Mock(team='red', launch=False, check=False), settings(True), {}, Mock())
+            vehicle.assert_called_once()
+            vehicle.return_value.close.assert_called_once_with()
 
     def test_seed_once_and_wait_for_full_ready(self):
         from ros_bridge import initialize_pitch
@@ -74,16 +113,35 @@ class DeploymentTests(unittest.TestCase):
         wait = 'amcl | set 2D Pose Estimate |'
         ready = 'amcl | READY | std=0.02,0.02,0.03'
         ros.wait_for_message.side_effect = [SimpleNamespace(data=v) for v in
-            (wait, wait, ready+' | limited start', ready)]
+            (wait, wait, 'amcl | check laser/map alignment', ready+' | limited start', ready)]
         geom = Mock()
         pose = geom.PoseWithCovarianceStamped.return_value.pose
         pose.covariance = [0.]*36
         with patch.dict(sys.modules, {'rospy': ros, 'geometry_msgs.msg': geom, 'std_msgs.msg': Mock()}):
             initialize_pitch(2.85, 1.85, math.pi)
         pub.publish.assert_called_once()
-        self.assertEqual(ros.wait_for_message.call_count, 4)
+        ros.Publisher.assert_called_once_with('/initialpose', geom.PoseWithCovarianceStamped, queue_size=1)
+        self.assertEqual(ros.wait_for_message.call_count, 5)
         self.assertEqual(pose.pose.position.x, 2.85)
         self.assertEqual(pose.pose.orientation.z, 1.)
+
+    def test_active_localization_interrupt_requests_stop(self):
+        from ros_bridge import initialize_pitch
+        from types import SimpleNamespace
+        ros, geom = Mock(), Mock()
+        pos, vel = Mock(), Mock()
+        ros.Publisher.side_effect = [pos, vel]
+        pos.get_num_connections.return_value = 2
+        ros.is_shutdown.return_value = False
+        ros.wait_for_message.side_effect = [SimpleNamespace(data=s) for s in
+            ('amcl | set 2D Pose Estimate |', 'amcl | check laser/map alignment')]
+        geom.PoseWithCovarianceStamped.return_value.pose.covariance = [0.]*36
+        geom.Twist.side_effect = lambda: SimpleNamespace(linear=SimpleNamespace(x=0.))
+        with patch.dict(sys.modules, {'rospy': ros, 'geometry_msgs.msg': geom, 'std_msgs.msg': Mock()}), \
+                patch('ros_bridge.time.sleep', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                initialize_pitch(.15, .15, 0., active=True)
+        self.assertEqual([call[0][0].linear.x for call in vel.publish.call_args_list], [.30, 0.])
 
     def test_clean_export(self):
         names = list(manifest())
@@ -97,7 +155,9 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(any('/maps/' in n or '/tmp/' in n or n.endswith(
             ('.engine', 'intrinsics.json', 'camera.json', '.pyc')) for n in names))
         self.assertNotIn(b'\r', content('chess/jetson.sh'))
-        self.assertIn(b'"measured": false', content('chess/settings.json'))
+        export = json.loads(content('chess/settings.json').decode('utf8'))
+        self.assertIs(export['measured'], False)
+        self.assertIs(export['race']['measured'], False)
         self.assertEqual(cv2.imread(str(ROOT/'reference.jpg')).shape, (640, 640, 3))
 
     def test_reject_wrong_colour_or_location(self):

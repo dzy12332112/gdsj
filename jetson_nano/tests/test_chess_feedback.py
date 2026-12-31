@@ -53,6 +53,18 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(alt.pieces, view.pieces)
         self.assertAlmostEqual(map_pieces(alt, self.cfg)[0].xy[1]-map_pieces(view, self.cfg)[0].xy[1], .02)
 
+    def test_clipped_boxes_do_not_change_noise_on_next_frame(self):
+        sensor = SyntheticCamera(self.cfg, 0, 1.)
+        clipped = np.zeros((100, 100), np.uint8)
+        clipped[40:60, :16] = clipped[40:60, -16:] = 90
+        clipped[:16, 40:60] = clipped[-16:, 40:60] = 230
+        self.assertEqual(sensor.detect(clipped), [])
+        clean = np.zeros_like(clipped)
+        clean[40:60, 40:60] = 90
+        reference = SyntheticCamera(self.cfg, 0, 1.).detect(clean)
+        self.assertEqual(len(reference), 1)
+        np.testing.assert_array_equal(sensor.detect(clean)[0][1], reference[0][1])
+
     def test_fresh_frame_corrects_both_sides(self):
         x, y = local(self.lead.xy, self.pose)
         for sign in (-1, 1):

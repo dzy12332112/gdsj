@@ -17,7 +17,7 @@ import time
 sys.path[:] = [p for p in sys.path if '/python2.7/' not in p]
 
 from calibrate import verified_range
-from geometry import Camera, ROOT, load_camera, settings, simulation_settings
+from geometry import Camera, ROOT, load, load_camera, settings, simulation_settings
 from match import Match, Halt
 from strategy import Piece, angle, dist, start_pose
 from servo import View, consensus, interpolate, map_pieces
@@ -289,7 +289,7 @@ class Vehicle:
 
 
 def interrupt(signum, frame):
-    raise Halt('Signal %d' % signum)
+    raise KeyboardInterrupt('Signal %d' % signum)
 
 
 def check_start(team, pose):
@@ -374,7 +374,8 @@ def launch_match(args, cfg, data):
         # weak. Keep waiting until the user interrupts the session or ROS
         # itself stops. The surrounding finally block still shuts down the
         # private master and monitor cleanly on Ctrl+C.
-        subprocess.run([python, '-u', '-B', str(ROOT/'ros_bridge.py'), '--seed']+
+        seed_mode = '--seed-active' if args.execute else '--seed'
+        subprocess.run([python, '-u', '-B', str(ROOT/'ros_bridge.py'), seed_mode]+
                        [str(v) for v in pose], check=True)
         if launch.poll() is not None:
             raise Halt('AMCL stopped during initialization')
@@ -416,7 +417,7 @@ def main():
                             help='Simulation only, keep rival yielding behavior')
 
     profile = parser.add_mutually_exclusive_group()
-    profile.add_argument('--race', action='store_true', help='Two fitted side rods, faster drive')
+    profile.add_argument('--race', action='store_true', help='Use the race dimensions and speeds')
     profile.add_argument('--standard', action='store_true', help='Original centre bar and speeds')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--execute', action='store_true')
@@ -460,8 +461,15 @@ def main():
               'opponent inside:', pitch.arena.cars[1].scored())
         print('Tactics:', pitch.events)
         return
-    if args.execute and (cfg['measured'] is not True or not sys.stdin.isatty()):
-        parser.error('Check physical dimensions, set measured=true (also race.measured for --race) and use an interactive terminal')
+    if args.execute and cfg['measured'] is not True:
+        raw = load(ROOT/'settings.json')
+        missing = ['measured'] if raw.get('measured') is not True else []
+        if race and raw['race'].get('measured') is not True:
+            missing.append('race.measured')
+        parser.error('Unconfirmed in %s: %s. Verify dimensions and braking before driving.'
+                     % (ROOT/'settings.json', ', '.join(missing)))
+    if args.execute and not sys.stdin.isatty():
+        parser.error('Motion requires an interactive terminal (SSH with a TTY).')
     if sys.platform != 'linux' or os.getenv('ROS_DISTRO') not in ('melodic', 'noetic'):
         parser.error('Source devel/setup.bash on the robot and launch AMCL')
     if args.model is None:

@@ -70,9 +70,15 @@ class SyntheticCamera:
     def detect(self, image):
         mask = cv2.inRange(image, 80, 255) if self.occluder is not None else image
         contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+        height, width = image.shape[:2]
         boxes = []
         for curve in contours:
             x, y, w, h = cv2.boundingRect(curve)
+            # Camera.boxes_xy requires a two-pixel border around the expanded
+            # box. Clipped raster edges differ across OpenCV versions. Reject
+            # them before they consume random draws for usable detections.
+            if x-2 < 2 or y-2 < 2 or x+w+1 >= width-2 or y+h+1 >= height-2:
+                continue
             if w < 10 or h < 7 or cv2.contourArea(curve) < .51*w*h:
                 continue
             if self.rng.random_sample() < .055*self.noise:
